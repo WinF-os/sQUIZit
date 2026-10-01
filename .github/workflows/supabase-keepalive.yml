@@ -1,0 +1,27 @@
+name: Supabase Keep-Alive
+
+# Free-tier Supabase projects auto-pause after 7 days with zero API
+# activity, and the DNS for a paused-too-long project eventually stops
+# resolving entirely (what actually happened -- see README/DevNotes).
+# Pings get-tracked-quiz with a bogus id every 3 days: it's a real edge
+# function call that runs a genuine Postgres query (tracked_quizzes lookup)
+# before replying "not found", which is what actually counts as activity
+# -- a plain network ping to the hostname would not. The anon key below is
+# the same public, RLS-gated key already committed in config.js.
+on:
+  schedule:
+    - cron: '0 6 */3 * *'
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping sQUIZit's Supabase project
+        run: |
+          curl -sS -X POST "https://srsgrvqtopodyngfrjjh.supabase.co/functions/v1/get-tracked-quiz" \
+            -H "Content-Type: application/json" \
+            -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNyc2dydnF0b3BvZHluZ2ZyampoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ4NzI0MzQsImV4cCI6MjEwMDQ0ODQzNH0.R8Y4tzQ1SyuiyjMXDOMaXjhhgz9_zMrxm-T8Vg9hwbQ" \
+            -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNyc2dydnF0b3BvZHluZ2ZyampoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ4NzI0MzQsImV4cCI6MjEwMDQ0ODQzNH0.R8Y4tzQ1SyuiyjMXDOMaXjhhgz9_zMrxm-T8Vg9hwbQ" \
+            -d '{"id":"00000000-0000-0000-0000-000000000000"}' \
+            -o /dev/null -w "HTTP %{http_code}\n"
