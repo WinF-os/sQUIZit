@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.37';
+const APP_VERSION = 'QF_SYS_V.1.2.38';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -3387,6 +3387,35 @@ document.getElementById('btnShareUpdateLink').addEventListener('click', async ()
     alert(`Link copied to clipboard:\n${url}`);
   } catch (e) {
     alert(url);
+  }
+});
+
+// Share the actual .apk FILE (native app only) -- downloads the latest
+// release asset into the cache natively (no CORS/base64 memory cost), then
+// hands the file to the OS share sheet so it can go via Bluetooth, Nearby
+// Share, Drive, chat apps, etc. without the receiver needing a link.
+const btnShareApkFile = document.getElementById('btnShareApkFile');
+btnShareApkFile.hidden = !isNativeApp();
+btnShareApkFile.addEventListener('click', async () => {
+  const status = document.getElementById('profileUpdateStatus');
+  const originalLabel = btnShareApkFile.textContent;
+  btnShareApkFile.disabled = true;
+  btnShareApkFile.textContent = 'Preparing APK…';
+  try {
+    if (!latestApkDownloadUrl) await checkForUpdateNative();
+    if (!latestApkDownloadUrl) throw new Error("couldn't find the latest APK -- check your connection.");
+    const { Filesystem, Share } = window.Capacitor.Plugins;
+    const filename = `sQUIZitV${(latestKnownVersion || 'latest').replace(/\./g, '_')}.apk`;
+    await Filesystem.downloadFile({ url: latestApkDownloadUrl, path: filename, directory: 'CACHE' });
+    const { uri } = await Filesystem.getUri({ path: filename, directory: 'CACHE' });
+    await Share.share({ title: 'sQUIZit APK', text: `sQUIZit${latestKnownVersion ? ' v' + latestKnownVersion : ''} for Android`, files: [uri], dialogTitle: 'Share APK' });
+  } catch (e) {
+    if (!(e && /cancel/i.test(e.message || ''))) {
+      status.textContent = `Couldn't share the APK: ${e && e.message ? e.message : e}`;
+    }
+  } finally {
+    btnShareApkFile.disabled = false;
+    btnShareApkFile.textContent = originalLabel;
   }
 });
 
