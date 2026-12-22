@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.35';
+const APP_VERSION = 'QF_SYS_V.1.2.37';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -36,6 +36,7 @@ const state = {
   },
   quiz: null,
   answers: {},
+  scratchpads: {}, // question.id -> { mode, draw (canvas dataURL), hasDraw, grid } -- see setupScratchpad
   essayGrades: {},
   quizIndex: 0,
   libraryTab: 'completed',
@@ -949,6 +950,7 @@ function resetCreateFlow() {
   state.config = { types: { multipleChoice: true, trueFalse: false, identification: false, calculation: false, essay: false }, difficulty: 'medium', count: 10, timeLimitMinutes: 0 };
   state.quiz = null;
   state.answers = {};
+  state.scratchpads = {};
   state.essayGrades = {};
   state.quizIndex = 0;
   state.currentLibraryId = null; // starting a genuinely new quiz -- not continuing whatever library entry (if any) was previously being resumed/reviewed
@@ -1704,6 +1706,7 @@ async function runGeneration() {
       questionTypes: typesToList(state.config.types),
       difficulty: state.config.difficulty,
       count: state.config.count,
+      backupCount: Math.ceil(state.config.count / 2), // spare questions swapped in on retakes, see refreshQuizForRetake()
     });
 
     if (!data?.questions?.length) {
@@ -2041,9 +2044,11 @@ function updateLiveQuizScore() {
 
 // Scratchpad for calculation questions -- a real freehand drawing surface
 // to work a problem out on before typing the final answer into the actual
-// input below it, not fed into grading at all. Fresh/blank on every
-// question render (drawings intentionally don't persist across
-// navigation or save -- it's scratch work, not exam content).
+// input below it, not fed into grading at all. Persisted per-question in
+// state.scratchpads (mirrors state.answers: saved to the library, restored
+// on Continue/review, and only cleared on a genuine Retake/Repeat) so
+// stepping away to another question -- or finishing the exam and looking
+// back at it later -- doesn't wipe the work shown on screen.
 const SCRATCHPAD_COLORS = ['#12172B', '#E0455C', '#F07824', '#22B27D'];
 
 function scratchpadHtml() {
@@ -2119,7 +2124,7 @@ function gridPadHtml() {
     <div class="gridpad-grid" id="gridpadGrid">${rows}</div>`;
 }
 
-function setupScratchpad() {
+function setupScratchpad(question) {
   const canvas = $('scratchpadCanvas');
   const viewport = $('scratchpadViewport');
   const ctx = canvas.getContext('2d');
@@ -2127,6 +2132,22 @@ function setupScratchpad() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+
+  const saved = state.scratchpads[question.id] || null;
+  let currentMode = saved?.mode || 'draw';
+
+  // hasInk distinguishes "cleared/blank" from "never touched" so the
+  // results/review screen only shows a work-shown block when there's
+  // actually something to see.
+  function persistDraw(hasInk) {
+    state.scratchpads[question.id] = { ...state.scratchpads[question.id], mode: currentMode, draw: canvas.toDataURL('image/png'), hasDraw: hasInk };
+  }
+
+  if (saved?.draw) {
+    const img = new Image();
+    img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    img.src = saved.draw;
+  }
 
   let tool = 'pen';
   let color = SCRATCHPAD_COLORS[0];
@@ -2174,7 +2195,10 @@ function setupScratchpad() {
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
   });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) => canvas.addEventListener(evt, () => { drawing = false; }));
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) => canvas.addEventListener(evt, () => {
+    if (drawing && tool !== 'pan') persistDraw(true);
+    drawing = false;
+  }));
 
   $('scratchpadViewport').closest('.scratchpad-card').querySelectorAll('.scratchpad-swatch').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2202,7 +2226,7 @@ function setupScratchpad() {
   $('btnScratchpadZoomIn').addEventListener('click', () => { zoom = Math.min(3, zoom + 0.25); applyZoom(); });
   $('btnScratchpadZoomOut').addEventListener('click', () => { zoom = Math.max(0.5, zoom - 0.25); applyZoom(); });
   $('btnScratchpadZoomExtent').addEventListener('click', () => { zoom = 1; applyZoom(); viewport.scrollLeft = 0; viewport.scrollTop = 0; });
-  $('btnScratchpadClear').addEventListener('click', () => { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height); });
+  $('btnScratchpadClear').addEventListener('click', () => { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height); persistDraw(false); });
 
   function fitCanvasFullscreen() {
     const availW = window.innerWidth - 24;
@@ -2222,18 +2246,24 @@ function setupScratchpad() {
   window.addEventListener('resize', () => { if (viewport.classList.contains('is-fullscreen')) fitCanvasFullscreen(); });
 
   const card = viewport.closest('.scratchpad-card');
+  function setMode(mode) {
+    currentMode = mode;
+    card.querySelectorAll('.scratchpad-mode-tab').forEach((t) => t.classList.toggle('is-active', t.dataset.mode === mode));
+    card.querySelectorAll('.scratchpad-pad').forEach((p) => { p.hidden = p.dataset.pad !== mode; });
+    // Only touch an entry that already exists -- switching tabs without
+    // ever drawing/typing anything shouldn't create a saved (but empty)
+    // scratchpad entry.
+    if (state.scratchpads[question.id]) state.scratchpads[question.id].mode = mode;
+  }
   card.querySelectorAll('.scratchpad-mode-tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      card.querySelectorAll('.scratchpad-mode-tab').forEach((t) => t.classList.remove('is-active'));
-      tab.classList.add('is-active');
-      card.querySelectorAll('.scratchpad-pad').forEach((p) => { p.hidden = p.dataset.pad !== tab.dataset.mode; });
-    });
+    tab.addEventListener('click', () => setMode(tab.dataset.mode));
   });
+  if (currentMode === 'grid') setMode('grid');
 
-  setupGridPad();
+  setupGridPad(question, () => currentMode);
 }
 
-function setupGridPad() {
+function setupGridPad(question, getMode) {
   const grid = $('gridpadGrid');
   const hint = $('gridpadHint');
   let gtool = 'type';
@@ -2248,6 +2278,18 @@ function setupGridPad() {
     return ch;
   }
 
+  function serializeGrid() {
+    return Array.from(grid.querySelectorAll('.gridpad-row')).map((rowEl) => Array.from(rowEl.querySelectorAll('.gridpad-cell')).map((cell) => ({
+      value: cell.querySelector('.gridpad-input').value,
+      borrowed: cell.classList.contains('is-borrowed'),
+      preborrow: cell.dataset.preborrow || '',
+      carry: cell.getAttribute('data-carry') || '',
+    })));
+  }
+  function persistGrid() {
+    state.scratchpads[question.id] = { ...state.scratchpads[question.id], mode: getMode(), grid: serializeGrid() };
+  }
+
   function wireCell(cell) {
     const input = cell.querySelector('.gridpad-input');
     input.addEventListener('input', () => {
@@ -2258,6 +2300,7 @@ function setupGridPad() {
         const next = inputAt(Number(input.dataset.row), Number(input.dataset.col) + 1);
         if (next) next.focus();
       }
+      persistGrid();
     });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Backspace' && !input.value) {
@@ -2279,6 +2322,7 @@ function setupGridPad() {
         delete cell.dataset.preborrow;
         cell.classList.remove('is-borrowed');
         if (rightCell) rightCell.removeAttribute('data-carry');
+        persistGrid();
         return;
       }
       if (!isDigit(input) || !rightCell || !isDigit(rightCell.querySelector('.gridpad-input'))) { flash(); return; }
@@ -2287,6 +2331,7 @@ function setupGridPad() {
       input.value = String(val === 0 ? 9 : val - 1);
       cell.classList.add('is-borrowed');
       rightCell.setAttribute('data-carry', '1');
+      persistGrid();
     }
     cell.addEventListener('pointerdown', () => {
       if (gtool !== 'borrow') return;
@@ -2321,12 +2366,13 @@ function setupGridPad() {
   });
 
   let rowCount = GRIDPAD_DEFAULT_ROWS;
-  $('btnGridAddRow').addEventListener('click', () => {
+  function addRow() {
     grid.insertAdjacentHTML('beforeend', gridPadRowHtml(rowCount));
     grid.querySelectorAll(`.gridpad-cell[data-row="${rowCount}"]`).forEach(wireCell);
     applyReadonlyState();
     rowCount++;
-  });
+  }
+  $('btnGridAddRow').addEventListener('click', () => { addRow(); persistGrid(); });
   $('btnGridClear').addEventListener('click', () => {
     grid.querySelectorAll('.gridpad-cell').forEach((cell) => {
       cell.classList.remove('is-borrowed');
@@ -2334,7 +2380,45 @@ function setupGridPad() {
       delete cell.dataset.preborrow;
       cell.querySelector('.gridpad-input').value = '';
     });
+    persistGrid();
   });
+
+  // Restore a saved grid -- add rows to match if the saved grid grew past
+  // the default row count, then replay every cell's value/borrow/carry.
+  const saved = state.scratchpads[question.id];
+  if (saved?.grid?.length) {
+    while (rowCount < saved.grid.length) addRow();
+    saved.grid.forEach((rowData, r) => {
+      rowData.forEach((cellData, c) => {
+        const cell = cellAt(r, c);
+        if (!cell) return;
+        cell.querySelector('.gridpad-input').value = cellData.value || '';
+        cell.classList.toggle('is-borrowed', !!cellData.borrowed);
+        if (cellData.preborrow) cell.dataset.preborrow = cellData.preborrow; else delete cell.dataset.preborrow;
+        if (cellData.carry) cell.setAttribute('data-carry', cellData.carry); else cell.removeAttribute('data-carry');
+      });
+    });
+    applyReadonlyState();
+  }
+}
+
+// Read-only "your work" preview for the results/review screen -- reuses the
+// same dataURL/grid shape the live scratchpad persists, just rendered as a
+// static image + disabled grid instead of an interactive pad. Only called
+// for a calculation question that actually has saved work (see the hasDraw
+// flag and the non-empty-grid check below).
+function scratchpadReviewHtml(scratch) {
+  const hasGrid = !!scratch.grid?.some((row) => row.some((c) => c.value));
+  if (!scratch.hasDraw && !hasGrid) return '';
+  const drawHtml = scratch.hasDraw ? `<img class="result-scratchpad-img" src="${scratch.draw}" alt="Handwritten work">` : '';
+  const gridHtml = hasGrid ? `<div class="gridpad-grid result-gridpad-grid">${scratch.grid.map((row, r) => `
+    <div class="gridpad-row" data-row="${r}">${row.map((cellData, c) => {
+      const cls = ['gridpad-cell', cellData.borrowed ? 'is-borrowed' : ''].filter(Boolean).join(' ');
+      return `<div class="${cls}" data-row="${r}" data-col="${c}"${cellData.carry ? ` data-carry="${esc(cellData.carry)}"` : ''}>
+        <input type="text" class="gridpad-input" value="${esc(cellData.value || '')}" disabled>
+      </div>`;
+    }).join('')}</div>`).join('')}</div>` : '';
+  return `<details class="result-scratchpad"><summary>Show your work</summary>${drawHtml}${gridHtml}</details>`;
 }
 
 // Tappable question-number pills -- lets the user skip a hard question and
@@ -2414,7 +2498,7 @@ function renderQuizQuestion() {
     const placeholder = question.type === 'calculation' ? 'Enter a numeric answer' : 'Type your answer';
     const scratchpad = question.type === 'calculation' ? scratchpadHtml() : '';
     area.innerHTML = `${scratchpad}<input type="text"${inputMode} class="text-input${locked ? ' answer-input-locked' : ''}" id="answerInput" placeholder="${placeholder}" value="${esc(answer || '')}"${locked ? ' readonly' : ''}>`;
-    if (question.type === 'calculation') setupScratchpad();
+    if (question.type === 'calculation') setupScratchpad(question);
     if (!locked) {
       $('answerInput').addEventListener('input', (e) => { state.answers[question.id] = e.target.value; startQuizTimerIfNeeded(); updateLiveQuizScore(); });
       // Instant-choice types (above) lock the moment you click; a typed
@@ -2505,14 +2589,40 @@ $('btnQuizNext').addEventListener('click', () => {
 // that each re-fire the shuffle-and-reset on a single click.
 $('btnRepeatQuiz').addEventListener('click', () => {
   if (!state.quiz || !state.quiz.questions) return;
-  state.quiz = { ...state.quiz, questions: shuffleArray(state.quiz.questions) };
+  state.quiz = refreshQuizForRetake(state.quiz);
   state.answers = {};
+  state.scratchpads = {};
   state.essayGrades = {};
   state.quizIndex = 0;
   state.isQuizComplete = false; // was never reset here, so a repeat attempt could never be saved as a new completion
   renderQuizQuestion();
   showCreateStep('quiz');
 });
+
+// Retake/Repeat freshener: reshuffles question order AND multiple-choice
+// options, and swaps about half the questions for same-type backups (the
+// retired ones move into the backup pool, so later retakes keep rotating).
+// Old exams with no backups still get the reshuffles. Matching-option order
+// is cleared so it reshuffles too.
+function refreshQuizForRetake(quiz) {
+  const strip = (q) => { const c = { ...q }; delete c._matchingOptions; return c; };
+  let questions = (quiz.questions || []).map(strip);
+  let backups = (quiz.backupQuestions || []).map(strip);
+  const swapCount = Math.floor(questions.length / 2);
+  const retireIdx = shuffleArray(questions.map((_, i) => i)).slice(0, swapCount);
+  for (const i of retireIdx) {
+    const options = backups.map((b, bi) => bi).filter((bi) => backups[bi].type === questions[i].type);
+    if (!options.length) continue;
+    const bi = options[Math.floor(Math.random() * options.length)];
+    const [incoming] = backups.splice(bi, 1);
+    backups.push(questions[i]);
+    questions[i] = incoming;
+  }
+  questions = shuffleArray(questions).map((q) => (
+    q.type === 'multipleChoice' && q.choices?.length ? { ...q, choices: shuffleArray(q.choices) } : q
+  ));
+  return { ...quiz, questions, backupQuestions: backups };
+}
 
 /* ============ Grading ============ */
 
@@ -2634,6 +2744,7 @@ async function renderResults(justFinished) {
       const essayGrade = !objective ? state.essayGrades[question.id] : null;
 
       const userAnswerText = formatUserAnswerText(question, userAnswer);
+      const scratch = question.type === 'calculation' ? state.scratchpads[question.id] : null;
       return `
         <div class="card result-item${objective ? (correct ? ' is-correct' : ' is-incorrect') : ''}">
           <p class="result-item-index">Question ${index + 1}</p>
@@ -2641,6 +2752,7 @@ async function renderResults(justFinished) {
           <p class="result-answer"><strong>Your answer:</strong> ${userAnswerText ? esc(String(userAnswerText)) : '<em>No answer</em>'}</p>
           ${objective && !correct ? `<p class="result-answer"><strong>Correct answer:</strong> ${esc(String(formatCorrectAnswerText(question)))}</p>` : ''}
           ${question.explanation ? `<p class="result-explanation">${esc(question.explanation)}</p>` : ''}
+          ${scratch ? scratchpadReviewHtml(scratch) : ''}
           ${!objective ? (essayGrade
             ? `<div class="essay-grade">${typeof essayGrade.score === 'number' ? `<span class="essay-score">${essayGrade.score}/100</span>` : ''}<p class="result-explanation">${esc(essayGrade.feedback)}</p></div>`
             : '<p class="result-explanation">Grading…</p>') : ''}
@@ -2799,6 +2911,7 @@ function saveCurrentQuizToLibrary(status) {
     // its in-progress answers/position saved too, or "Continue Quiz" has
     // nothing real to resume from.
     answers: { ...state.answers },
+    scratchpads: { ...state.scratchpads },
     essayGrades: { ...state.essayGrades },
     quizIndex: state.quizIndex,
     history,
@@ -2828,6 +2941,7 @@ function saveCurrentQuizToLibrary(status) {
 function saveGeneratedQuizAndReturnToLibrary() {
   if (!state.examTitle || !state.examTitle.trim()) state.examTitle = 'Untitled Exam';
   state.answers = {};
+  state.scratchpads = {};
   state.essayGrades = {};
   state.quizIndex = 0;
   state.isQuizComplete = false;
@@ -3359,6 +3473,7 @@ async function loadTrackedQuizFromDeepLink(trackedQuizId) {
     state.subject = data.subject || 'General';
     state.examTitle = data.examTitle || 'Shared Quiz';
     state.answers = {};
+    state.scratchpads = {};
     state.essayGrades = {};
     state.quizIndex = 0;
     state.isQuizComplete = false;
@@ -3390,6 +3505,7 @@ function continueQuizFromLibrary(item) {
   state.subject = item.subject;
   state.examTitle = item.examTitle || item.title;
   state.answers = item.answers ? { ...item.answers } : {};
+  state.scratchpads = item.scratchpads ? { ...item.scratchpads } : {};
   state.essayGrades = item.essayGrades ? { ...item.essayGrades } : {};
   state.quizIndex = Math.min(item.quizIndex || 0, (item.quizData.questions || []).length - 1);
   state.isQuizComplete = false;
@@ -3411,10 +3527,11 @@ function continueQuizFromLibrary(item) {
 function retakeQuizFromLibrary(item) {
   if (!item || !item.quizData) return;
 
-  state.quiz = { ...item.quizData, questions: shuffleArray(item.quizData.questions || []) };
+  state.quiz = refreshQuizForRetake(item.quizData);
   state.subject = item.subject;
   state.examTitle = item.examTitle || item.title;
   state.answers = {};
+  state.scratchpads = {}; // retake = genuinely fresh attempt, prior computation work doesn't carry over
   state.essayGrades = {};
   state.quizIndex = 0;
   state.isQuizComplete = false;
@@ -3865,6 +3982,7 @@ function viewCompletedExam(item) {
   state.subject = item.subject;
   state.examTitle = item.examTitle || item.title;
   state.answers = item.answers ? { ...item.answers } : {};
+  state.scratchpads = item.scratchpads ? { ...item.scratchpads } : {};
   state.essayGrades = item.essayGrades ? { ...item.essayGrades } : {};
   state.isQuizComplete = true; // reviewing, not taking -- also stops beforeunload from re-saving this as a fresh draft
   state.currentLibraryId = item.id || null;

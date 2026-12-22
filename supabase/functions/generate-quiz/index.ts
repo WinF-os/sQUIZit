@@ -32,6 +32,7 @@ Deno.serve(async (req) => {
       questionTypes = [],
       difficulty = 'medium',
       count = 10,
+      backupCount = 0,
       geminiApiKey = '',
     } = body
 
@@ -49,28 +50,31 @@ Deno.serve(async (req) => {
     if (validTypes.length === 0) {
       return jsonResponse({ message: 'Select at least one question type.' }, 400)
     }
+    // Extra "backup" questions (same type mix, different content) so a retake can swap some in.
+    const extra = Math.max(0, Math.min(Number(backupCount) || 0, 30))
+    const total = count + extra
     const typeInstructions = validTypes.map((t: string) => `- ${TYPE_GUIDE[t]}`).join('\n')
 
     const promptText = topicMode
       ? [
-          `You are an expert exam writer. Create a ${count}-question exam about the following topic/subject idea, drawing on your own general knowledge -- no source material was provided, so do not ask for any:`,
+          `You are an expert exam writer. Create a ${total}-question exam about the following topic/subject idea, drawing on your own general knowledge -- no source material was provided, so do not ask for any:`,
           `"""\n${text.trim()}\n"""`,
           examTitle ? `Exam title: ${examTitle}` : null,
           subject ? `Subject: ${subject}` : null,
           `Difficulty: ${difficulty}.`,
-          `Only use these question types, distributing the ${count} questions roughly evenly across them:`,
+          `Only use these question types, distributing the ${total} questions roughly evenly across them:`,
           typeInstructions,
-          'Every question object must include a short "explanation" of the correct answer. Return only the structured data — no commentary.',
+          (extra > 0 ? `Order matters: the first ${count} questions are the main exam and the last ${extra} are backups used for retakes. Keep the same mix of types in both groups, and make every backup question cover different content/facts than the main ones (never a rewording of a main question). ` : '') + 'Every question object must include a short "explanation" of the correct answer. Return only the structured data — no commentary.',
         ].filter(Boolean).join('\n\n')
       : [
-          `You are an expert exam writer. Create a ${count}-question exam from the provided source material.`,
+          `You are an expert exam writer. Create a ${total}-question exam from the provided source material.`,
           examTitle ? `Exam title: ${examTitle}` : null,
           subject ? `Subject: ${subject}` : null,
           `Difficulty: ${difficulty}.`,
-          `Only use these question types, distributing the ${count} questions roughly evenly across them:`,
+          `Only use these question types, distributing the ${total} questions roughly evenly across them:`,
           typeInstructions,
           text.trim() ? `Additional source text:\n"""\n${text.trim()}\n"""` : null,
-          'Base every question strictly on the provided source material (images and/or text). Every question object must include a short "explanation" of the correct answer. Return only the structured data — no commentary.',
+          (extra > 0 ? `Order matters: the first ${count} questions are the main exam and the last ${extra} are backups used for retakes. Keep the same mix of types in both groups, and make every backup question cover different content/facts than the main ones (never a rewording of a main question). ` : '') + 'Base every question strictly on the provided source material (images and/or text). Every question object must include a short "explanation" of the correct answer. Return only the structured data — no commentary.',
         ].filter(Boolean).join('\n\n')
 
     const parts: Record<string, unknown>[] = [{ text: promptText }]
@@ -153,7 +157,11 @@ Deno.serve(async (req) => {
       ...q,
     }))
 
-    return jsonResponse({ questions, examTitle, subject, difficulty })
+    return jsonResponse({
+      questions: extra > 0 ? questions.slice(0, count) : questions,
+      backupQuestions: extra > 0 ? questions.slice(count) : [],
+      examTitle, subject, difficulty,
+    })
   } catch (err) {
     return jsonResponse({ message: err instanceof Error ? err.message : 'Unexpected error generating the exam.' }, 500)
   }

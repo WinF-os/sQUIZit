@@ -500,6 +500,13 @@ body.scratchpad-fs-lock { overflow: hidden; }
 .quiz-runner-nav .btn { flex: 1; }
 .quiz-safety-note { font-size: 0.76rem; color: var(--color-text-muted); text-align: center; margin-top: var(--space-2); }
 
+/* Read-only scratchpad preview on the results/review screen */
+.result-scratchpad { margin-top: var(--space-2); }
+.result-scratchpad summary { cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--color-primary-dark); }
+.result-scratchpad-img { display: block; max-width: 100%; margin-top: 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #fff; }
+.result-gridpad-grid { margin-top: 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.result-gridpad-grid .gridpad-input:disabled { opacity: 1; color: var(--color-text); background: var(--color-surface); }
+
 /* Results */
 .score-card { text-align: center; background: linear-gradient(155deg, var(--color-primary) 0%, var(--color-primary-dark) 100%); color: #fff; border: none; }
 .score-card .eyebrow { color: rgba(255, 255, 255, 0.75); }
