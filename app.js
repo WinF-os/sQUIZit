@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.45';
+const APP_VERSION = 'QF_SYS_V.1.2.46';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -1573,6 +1573,7 @@ function beginReadSession(text) {
   state.readAudioCache = {};
   state.readChunkIndex = 0;
   state.readIsPlaying = false;
+  state.readUsingDevice = false;
   $('readTranscriptArea').value = state.readText;
   $('readPlayerStatus').textContent = `Ready to play — ${state.readChunks.length} part${state.readChunks.length === 1 ? '' : 's'}.`;
   $('btnReadPlayPause').textContent = '▶ Play';
@@ -1628,6 +1629,47 @@ function getReadAudioEl() {
   return state.readAudioEl;
 }
 
+// Fallback: when the Azure voice can't be used (bad/expired key, quota,
+// offline, server down) the rest of the session is read with the phone's
+// built-in text-to-speech instead of failing.
+function deviceSpeechAvailable() {
+  return typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
+}
+
+function speakChunkOnDevice(index) {
+  if (!deviceSpeechAvailable()) return false;
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  const text = state.readChunks[index];
+  const isFil = detectChunkVoice(text) === READ_TTS_VOICE_FIL;
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = isFil ? 'fil-PH' : 'en-US';
+  const voices = synth.getVoices ? synth.getVoices() : [];
+  const wanted = isFil ? ['fil', 'tl'] : ['en-US', 'en'];
+  const match = voices.find((v) => wanted.some((w) => v.lang && v.lang.toLowerCase().startsWith(w.toLowerCase())));
+  if (match) utter.voice = match;
+  const token = (state.readSpeakToken = (state.readSpeakToken || 0) + 1);
+  utter.onend = () => {
+    if (state.readSpeakToken !== token || !state.readIsPlaying || state.readChunkIndex !== index) return;
+    playReadChunk(index + 1);
+  };
+  utter.onerror = (e) => {
+    if (state.readSpeakToken !== token || (e && (e.error === 'canceled' || e.error === 'interrupted'))) return;
+    state.readIsPlaying = false;
+    $('btnReadPlayPause').textContent = '▶ Play';
+    $('readPlayerStatus').textContent = "Your phone's voice couldn't read this. Check Settings → Text-to-speech output.";
+  };
+  state.readUsingDevice = true;
+  synth.speak(utter);
+  $('readPlayerStatus').textContent = `Playing part ${index + 1} of ${state.readChunks.length} (phone voice)…`;
+  return true;
+}
+
+function stopDeviceSpeech() {
+  state.readSpeakToken = (state.readSpeakToken || 0) + 1;
+  if (deviceSpeechAvailable()) window.speechSynthesis.cancel();
+}
+
 async function playReadChunk(index) {
   if (index >= state.readChunks.length) {
     state.readIsPlaying = false;
@@ -1639,6 +1681,7 @@ async function playReadChunk(index) {
   state.readChunkIndex = index;
   state.readIsPlaying = true;
   $('btnReadPlayPause').textContent = '⏸ Pause';
+  if (state.readUsingDevice && speakChunkOnDevice(index)) return;
   $('readPlayerStatus').textContent = `Loading part ${index + 1} of ${state.readChunks.length}…`;
   try {
     const audioContent = await fetchChunkAudio(index);
@@ -1649,6 +1692,7 @@ async function playReadChunk(index) {
     $('readPlayerStatus').textContent = `Playing part ${index + 1} of ${state.readChunks.length}…`;
     if (index + 1 < state.readChunks.length) fetchChunkAudio(index + 1).catch(() => {});
   } catch (err) {
+    if (state.readIsPlaying && state.readChunkIndex === index && speakChunkOnDevice(index)) return; // Azure failed -- use the phone's own voice
     state.readIsPlaying = false;
     $('btnReadPlayPause').textContent = '▶ Play';
     $('readPlayerStatus').textContent = err.message || 'Could not play audio.';
@@ -1657,11 +1701,11 @@ async function playReadChunk(index) {
 
 $('btnReadPlayPause').addEventListener('click', () => {
   if (state.readIsPlaying) {
-    getReadAudioEl().pause();
+    if (state.readUsingDevice) stopDeviceSpeech(); else getReadAudioEl().pause();
     state.readIsPlaying = false;
     $('btnReadPlayPause').textContent = '▶ Play';
     $('readPlayerStatus').textContent = `Paused — part ${state.readChunkIndex + 1} of ${state.readChunks.length}.`;
-  } else if (state.readAudioEl && state.readAudioEl.src && state.readAudioEl.currentTime > 0 && !state.readAudioEl.ended) {
+  } else if (!state.readUsingDevice && state.readAudioEl && state.readAudioEl.src && state.readAudioEl.currentTime > 0 && !state.readAudioEl.ended) {
     state.readIsPlaying = true;
     $('btnReadPlayPause').textContent = '⏸ Pause';
     getReadAudioEl().play();
@@ -1672,6 +1716,7 @@ $('btnReadPlayPause').addEventListener('click', () => {
 });
 
 $('btnReadStop').addEventListener('click', () => {
+  stopDeviceSpeech();
   if (state.readAudioEl) { state.readAudioEl.pause(); state.readAudioEl.currentTime = 0; }
   state.readIsPlaying = false;
   state.readChunkIndex = 0;
@@ -1680,6 +1725,8 @@ $('btnReadStop').addEventListener('click', () => {
 });
 
 $('btnReadStartOver').addEventListener('click', () => {
+  stopDeviceSpeech();
+  state.readUsingDevice = false;
   if (state.readAudioEl) { state.readAudioEl.pause(); state.readAudioEl.src = ''; }
   state.readImages = [];
   state.readText = '';
