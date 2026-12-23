@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.39';
+const APP_VERSION = 'QF_SYS_V.1.2.40';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -41,6 +41,8 @@ const state = {
   quizIndex: 0,
   libraryTab: 'completed',
   librarySearch: '',
+  libraryView: localStorage.getItem('quizforge-library-view') || 'folders', // folders | thumbs | list
+  librarySort: localStorage.getItem('quizforge-library-sort') || 'az', // az | za | created | taken
   cameraStream: null,
   cameraMode: 'source', // 'source' (document/page scan) | 'identity' (selfie for Student Identity) | 'read' (Read Aloud page scan)
   readImages: [], // { dataUrl, mimeType } -- Read Aloud tab's own capture list, separate from sourceImages
@@ -442,7 +444,70 @@ function renderHome() {
 
 $('btnLibCompleted').addEventListener('click', () => { state.libraryTab = 'completed'; renderLibrary(); });
 $('btnLibDrafts').addEventListener('click', () => { state.libraryTab = 'draft'; renderLibrary(); });
+$('libraryViewSelect').value = state.libraryView;
+$('librarySortSelect').value = state.librarySort;
+$('libraryViewSelect').addEventListener('change', (e) => { state.libraryView = e.target.value; localStorage.setItem('quizforge-library-view', state.libraryView); renderLibrary(); });
+$('librarySortSelect').addEventListener('change', (e) => { state.librarySort = e.target.value; localStorage.setItem('quizforge-library-sort', state.librarySort); renderLibrary(); });
 $('librarySearchInput').addEventListener('input', (event) => { state.librarySearch = event.target.value; renderLibrary(); });
+
+// Creation time is baked into every library id (`${Date.now()}-xxxx`);
+// older/imported entries without one fall back to their display date.
+function examCreatedTs(exam) {
+  const fromId = parseInt(String(exam.id || ''), 10);
+  if (fromId > 1e12) return fromId;
+  const parsed = Date.parse(exam.date);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+// "Date taken" = when it was last attempted (last completed-attempt entry),
+// or null if it was never finished.
+function examTakenTs(exam) {
+  const last = exam.history && exam.history.length ? exam.history[exam.history.length - 1] : null;
+  const parsed = last ? Date.parse(last.date) : NaN;
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function dateGroupLabel(ts) {
+  if (!ts) return 'Not taken yet';
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function sortLibraryItems(items) {
+  const byTitle = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+  const sorted = [...items];
+  if (state.librarySort === 'az') sorted.sort(byTitle);
+  else if (state.librarySort === 'za') sorted.sort((a, b) => byTitle(b, a));
+  else if (state.librarySort === 'created') sorted.sort((a, b) => examCreatedTs(b) - examCreatedTs(a));
+  else sorted.sort((a, b) => (examTakenTs(b) || 0) - (examTakenTs(a) || 0) || byTitle(a, b));
+  return sorted;
+}
+
+// Turns the filtered exams into [{ label, folder, items }] in render order:
+// Folders view = one group per subject; otherwise date sorts are grouped by
+// day and A-Z/Z-A is a single flat group.
+function buildLibraryGroups(filtered) {
+  const dateSort = state.librarySort === 'created' || state.librarySort === 'taken';
+  const dayKey = (exam) => dateGroupLabel(state.librarySort === 'created' ? examCreatedTs(exam) : examTakenTs(exam));
+  if (state.libraryView === 'folders') {
+    const bySubject = new Map();
+    filtered.forEach((exam) => {
+      const key = exam.subject || 'General';
+      if (!bySubject.has(key)) bySubject.set(key, []);
+      bySubject.get(key).push(exam);
+    });
+    return [...bySubject.keys()].sort((a, b) => a.localeCompare(b)).map((subject) => ({ label: subject, folder: true, items: sortLibraryItems(bySubject.get(subject)) }));
+  }
+  const sorted = sortLibraryItems(filtered);
+  if (!dateSort) return [{ label: '', folder: false, items: sorted }];
+  const groups = [];
+  sorted.forEach((exam) => {
+    const label = dayKey(exam);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.items.push(exam);
+    else groups.push({ label, folder: false, items: [exam] });
+  });
+  return groups;
+}
 
 function renderLibrary() {
   $('btnLibCompleted').classList.toggle('is-active', state.libraryTab === 'completed');
@@ -464,13 +529,24 @@ function renderLibrary() {
     return;
   }
 
-  const cards = filtered.map((exam, index) => {
+  const groups = buildLibraryGroups(filtered);
+  const ordered = [];
+  let cardCount = 0;
+  const createNewCard = `
+      <button type="button" class="library-create-card js-create-new">
+        <span class="library-create-icon">+</span>
+        <span class="library-create-title">Create New</span>
+        <span class="screen-sub">Generate a new exam from your notes or photos.</span>
+      </button>`;
+  const renderCard = (exam) => {
+    ordered.push(exam);
+    const index = cardCount++;
     const hasProgress = exam.status === 'draft' && exam.answers && Object.keys(exam.answers).length > 0;
     const primaryLabel = exam.status === 'completed' ? 'Review' : (hasProgress ? 'Continue' : 'Take Quiz');
     const showRetake = exam.status === 'completed' || hasProgress;
     const attempts = exam.history?.length || 0;
     return `
-    <article class="exam-card exam-card--tag--${esc(exam.tag)}">
+    <article class="exam-card exam-card--tag--${esc(exam.tag)}${state.libraryView === 'thumbs' ? ' exam-card--thumb' : ''}">
       <span class="exam-tag tag--${esc(exam.tag)}">${esc(exam.subject)}</span>
       <h3 class="exam-card-title">${esc(exam.title)}</h3>
       <p class="exam-card-meta">${exam.questionCount} Questions &bull; ${esc(exam.date)}${attempts ? ` &bull; ${attempts} attempt${attempts === 1 ? '' : 's'}` : ''}</p>
@@ -479,6 +555,7 @@ function renderLibrary() {
       <div class="exam-card-foot">
         <span class="exam-badge">${esc(exam.badge)}</span>
         <div class="exam-card-actions">
+          <button type="button" class="link-btn js-more">More</button>
           <button type="button" class="link-btn js-open-exam">${primaryLabel}
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
           </button>
@@ -490,17 +567,21 @@ function renderLibrary() {
         </div>
       </div>
     </article>
-    ${index === 1 ? `
-      <button type="button" class="library-create-card js-create-new">
-        <span class="library-create-icon">+</span>
-        <span class="library-create-title">Create New</span>
-        <span class="screen-sub">Generate a new exam from your notes or photos.</span>
-      </button>
-    ` : ''}
   `;
+  };
+  const itemsClass = state.libraryView === 'thumbs' ? 'library-group-items is-thumbs' : 'library-group-items';
+  const html = groups.map((g) => {
+    const cards = g.items.map(renderCard).join('') ;
+    const body = `<div class="${itemsClass}">${cards}</div>`;
+    if (g.folder) {
+      return `<details class="library-group library-folder" open><summary><span class="library-folder-icon">📁</span> ${esc(g.label)} <span class="library-folder-count">${g.items.length}</span></summary>${body}</details>`;
+    }
+    return `<section class="library-group">${g.label ? `<h3 class="library-group-label">${esc(g.label)} <span class="library-folder-count">${g.items.length}</span></h3>` : ''}${body}</section>`;
   }).join('');
-
-  $('libraryList').innerHTML = cards;
+  $('libraryList').innerHTML = html + (cardCount > 0 ? createNewCard : '');
+  $('libraryList').querySelectorAll('.js-more').forEach((btn) => {
+    btn.addEventListener('click', () => btn.closest('.exam-card').classList.toggle('is-expanded'));
+  });
   // Was: every "Open Exam" button, on every card, blindly switched to the
   // Create tab regardless of which exam was clicked -- clicking any saved
   // exam did the same generic thing as clicking nothing at all. Now each
@@ -509,7 +590,7 @@ function renderLibrary() {
   // (restart), a completed exam can Review (read-only) or Retake, and
   // every card can be Edited.
   const cardEls = $('libraryList').querySelectorAll('.exam-card');
-  filtered.forEach((exam, i) => {
+  ordered.forEach((exam, i) => {
     const card = cardEls[i];
     card.querySelector('.js-open-exam')?.addEventListener('click', () => {
       if (exam.status === 'completed') viewCompletedExam(exam);

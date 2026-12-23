@@ -1168,3 +1168,26 @@ input:checked + .slider:before {
 .topic-bank-list { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; }
 .topic-bank-item { text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--color-border, rgba(128,128,128,.35)); background: none; color: inherit; font: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
 .topic-bank-item small { color: var(--color-text-muted); font-size: 0.74rem; font-weight: 700; }
+
+/* Library views: folders / thumbnails / all files + sort controls */
+.library-controls { display: flex; gap: var(--space-3); }
+.library-control { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+#libraryList { display: flex; flex-direction: column; gap: var(--space-4); grid-template-columns: none; }
+.library-group-items { display: flex; flex-direction: column; gap: var(--space-4); }
+.library-group-items.is-thumbs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
+.library-folder > summary { cursor: pointer; font-weight: 800; font-size: 1rem; padding: 8px 2px; list-style: none; display: flex; align-items: center; gap: 8px; }
+.library-folder > summary::-webkit-details-marker { display: none; }
+.library-folder[open] > summary { margin-bottom: 6px; }
+.library-group-label { font-size: 0.9rem; font-weight: 800; color: var(--color-text-muted); margin: 4px 0 8px; display: flex; gap: 8px; align-items: center; }
+.library-folder-count { font-size: 0.72rem; font-weight: 700; background: var(--color-primary); color: #fff; border-radius: 999px; padding: 1px 8px; }
+.exam-card .js-more { display: none; }
+.exam-card--thumb { padding: var(--space-3); }
+.exam-card--thumb .exam-card-title { font-size: 0.95rem; }
+.exam-card--thumb .exam-card-excerpt, .exam-card--thumb .exam-card-history { display: none; }
+.exam-card--thumb .exam-card-actions { flex-wrap: wrap; }
+.exam-card--thumb .js-more { display: inline-block; }
+.exam-card--thumb:not(.is-expanded) .exam-card-actions .link-btn:not(.js-open-exam):not(.js-more) { display: none; }
+@media (min-width: 900px) {
+  .library-group-items:not(.is-thumbs) { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); align-items: start; }
+  .library-group-items.is-thumbs { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+}

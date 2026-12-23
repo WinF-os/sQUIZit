@@ -445,6 +445,24 @@
         <input type="text" id="librarySearchInput" placeholder="Search by exam title or subject…">
       </div>
 
+      <div class="library-controls">
+        <label class="library-control"><span class="field-label">View</span>
+          <select class="select-input" id="libraryViewSelect">
+            <option value="folders">Folders (by subject)</option>
+            <option value="thumbs">Thumbnails</option>
+            <option value="list">All files</option>
+          </select>
+        </label>
+        <label class="library-control"><span class="field-label">Sort</span>
+          <select class="select-input" id="librarySortSelect">
+            <option value="az">A – Z</option>
+            <option value="za">Z – A</option>
+            <option value="created">Date created</option>
+            <option value="taken">Date taken</option>
+          </select>
+        </label>
+      </div>
+
       <div class="library-list" id="libraryList"></div>
     </section>
 
