@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.41';
+const APP_VERSION = 'QF_SYS_V.1.2.42';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -1650,10 +1650,12 @@ $('btnIdentitySave').addEventListener('click', () => {
     guardianName: $('identityGuardianName').value.trim(),
     photoDataUrl: identityDraftPhotoDataUrl || null,
   };
+  const firstTimeSetup = !loadStudentIdentity();
   saveStudentIdentity(state.studentIdentity);
   $('identityModal').hidden = true;
   renderStudentIdentityCard();
   resolvePendingIdentityDeepLink();
+  if (firstTimeSetup && !state.digitalId) setTimeout(() => { if (confirm('Get your Digital ID now? Choose a PIN and your ID is assigned automatically.')) openDigitalIdModal('backup'); }, 300);
 });
 
 // A Share & Track or Class Sessions deep link was waiting on the mandatory
@@ -4492,6 +4494,7 @@ function refreshDigitalIdUi() {
   $('digitalIdCurrentText').textContent = id ? `Your Digital ID: ${id}` : 'Not set up yet.';
   $('btnCopyDigitalId').hidden = !id;
   $('btnDigitalIdBackup').textContent = id ? '🔑 Update Digital ID Backup' : '🔑 Back Up via Digital ID';
+  if (typeof renderProfileDigitalIdAndRole === 'function' && state.instructor !== undefined) renderProfileDigitalIdAndRole();
 }
 
 $('btnCopyDigitalId').addEventListener('click', async () => {
@@ -4573,6 +4576,111 @@ $('btnDigitalIdModalSubmit').addEventListener('click', async () => {
 });
 
 refreshDigitalIdUi();
+
+/* ============ Instructor conversion + Digital ID in Profile ============ */
+
+// Local flag only for UI -- the real source of truth is the `instructors`
+// table row created by register-instructor (every instructor call re-proves
+// Digital ID + PIN server-side, nothing here is trusted).
+function loadInstructorInfo() {
+  try { return JSON.parse(localStorage.getItem('quizforge-instructor') || 'null'); } catch { return null; }
+}
+state.instructor = loadInstructorInfo();
+
+function renderProfileDigitalIdAndRole() {
+  const id = state.digitalId;
+  $('profileDigitalIdValue').textContent = id || 'Not assigned yet';
+  $('btnProfileGetDigitalId').hidden = !!id;
+  $('btnProfileCopyDigitalId').hidden = !id;
+  $('profileDigitalIdHint').hidden = !!id;
+  const isInstr = !!(state.instructor && id && state.instructor.digitalId === id);
+  $('profileRoleLine').hidden = !isInstr;
+  $('profileRoleLine').textContent = isInstr ? `Role: Instructor (${state.instructor.displayName})` : '';
+  $('profileInstructorToolsCard').hidden = !isInstr;
+  $('btnConvertInstructor').hidden = isInstr;
+  $('instructorConvertSub').textContent = isInstr
+    ? 'This account is already an Instructor account.'
+    : 'Convert this account to an Instructor account to add students by their Digital ID and follow their progress.';
+  if (isInstr) {
+    const sel = $('addStudentSubject');
+    if (!sel.options.length) {
+      [...$('subjectSelect').options].filter((o) => o.value).forEach((o) => sel.add(new Option(o.value, o.value)));
+    }
+  }
+}
+
+$('btnProfileGetDigitalId').addEventListener('click', () => openDigitalIdModal('backup'));
+$('btnProfileCopyDigitalId').addEventListener('click', () => $('btnCopyDigitalId').click());
+$('btnOpenInstructorDashboard').addEventListener('click', () => { window.location.href = 'instructor.html'; });
+
+$('btnConvertInstructor').addEventListener('click', () => {
+  const id = state.studentIdentity || {};
+  $('instructorConvertName').value = state.instructor?.displayName || [id.givenName, id.surname].filter(Boolean).join(' ');
+  $('instructorConvertPin').value = '';
+  $('instructorConvertError').hidden = true;
+  $('instructorConvertPinLabel').textContent = state.digitalId ? `PIN for ${state.digitalId}` : 'Choose a PIN (at least 6 characters)';
+  $('instructorConvertModalSub').textContent = state.digitalId
+    ? 'Enter the PIN you set for your Digital ID to confirm.'
+    : 'Your Digital ID is created automatically with this PIN. Write the PIN down -- there is no PIN recovery.';
+  $('instructorConvertModal').hidden = false;
+});
+$('btnInstructorConvertClose').addEventListener('click', () => { $('instructorConvertModal').hidden = true; });
+
+$('btnInstructorConvertSubmit').addEventListener('click', async () => {
+  const displayName = $('instructorConvertName').value.trim();
+  const pin = $('instructorConvertPin').value;
+  const err = $('instructorConvertError');
+  err.hidden = true;
+  if (!displayName) { err.textContent = 'Enter a display name.'; err.hidden = false; return; }
+  if (pin.length < 6) { err.textContent = 'PIN must be at least 6 characters.'; err.hidden = false; return; }
+  const btn = $('btnInstructorConvertSubmit');
+  btn.disabled = true;
+  try {
+    if (!state.digitalId) {
+      const created = await callEdgeFunction('save-digital-id-backup', { pin, payload: buildBackupPayload() });
+      state.digitalId = created.digitalId;
+      saveDigitalIdLocally(created.digitalId);
+      refreshDigitalIdUi();
+    }
+    await callEdgeFunction('register-instructor', { digitalId: state.digitalId, pin, displayName });
+    state.instructor = { digitalId: state.digitalId, displayName };
+    localStorage.setItem('quizforge-instructor', JSON.stringify(state.instructor));
+    $('instructorConvertModal').hidden = true;
+    $('identityModal').hidden = true;
+    renderProfileDigitalIdAndRole();
+    alert(`You're now an Instructor. Your Digital ID is ${state.digitalId} -- students can give you theirs, and you add them from Profile > Instructor Tools.`);
+  } catch (e) {
+    err.textContent = e.message || 'Could not convert to Instructor.';
+    err.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('btnAddStudent').addEventListener('click', async () => {
+  const status = $('addStudentStatus');
+  const studentDigitalId = $('addStudentDigitalId').value.trim().toUpperCase();
+  const pin = $('addStudentPin').value;
+  if (!studentDigitalId) { status.textContent = "Enter the student's Digital ID."; return; }
+  if (!pin) { status.textContent = 'Enter your PIN to confirm.'; return; }
+  const btn = $('btnAddStudent');
+  btn.disabled = true;
+  status.textContent = 'Adding…';
+  try {
+    const data = await callEdgeFunction('instructor-attach-student', {
+      instructorDigitalId: state.digitalId, instructorPin: pin, studentDigitalId, subject: $('addStudentSubject').value || 'General',
+    });
+    status.textContent = `Added ${data.studentDigitalId} to ${data.subject}. See the full roster under "Open Roster & Progress".`;
+    $('addStudentDigitalId').value = '';
+    $('addStudentPin').value = '';
+  } catch (e) {
+    status.textContent = e.message || 'Could not add this student.';
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+renderProfileDigitalIdAndRole();
 // The GIS script tag was previously static in index.html -- but a static
 // <script src> only fetches ONCE at page load. In the native app that
 // single fetch was found to fail outright (confirmed via an on-device diag:

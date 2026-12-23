@@ -487,6 +487,16 @@
             <p class="identity-summary-meta" id="identitySummaryMeta">Add your details so your exams are labeled correctly.</p>
           </div>
         </div>
+        <div class="profile-digital-id">
+          <span class="field-label">Digital ID</span>
+          <p class="profile-digital-id-value" id="profileDigitalIdValue">Not assigned yet</p>
+          <div class="profile-digital-id-actions">
+            <button type="button" class="btn btn--outline" id="btnProfileGetDigitalId">Get my Digital ID</button>
+            <button type="button" class="btn btn--outline" id="btnProfileCopyDigitalId" hidden>Copy</button>
+          </div>
+          <p class="screen-sub" id="profileDigitalIdHint" style="margin-top:4px;">Your Digital ID is assigned automatically when you choose a PIN. It lets you restore your data on another phone, and lets an instructor add you to their class.</p>
+        </div>
+        <p class="screen-sub" id="profileRoleLine" style="margin-top:8px;" hidden></p>
         <button type="button" class="btn btn--outline btn--block" id="btnEditStudentIdentity" style="margin-top:10px;">Edit Student Identity</button>
       </div>
 
@@ -583,6 +593,26 @@
         </div>
 
         <p class="screen-sub" id="backupStatusText" style="margin-top:8px;"></p>
+      </div>
+
+      <div class="card" id="profileInstructorToolsCard" hidden>
+        <p class="section-heading">Instructor Tools</p>
+        <p class="screen-sub" style="margin-top:6px;">Add a student to your roster using their Digital ID (they can find it in their Profile).</p>
+        <label class="field-block" style="margin-top:10px;">
+          <span class="field-label">Student's Digital ID</span>
+          <input type="text" class="text-input" id="addStudentDigitalId" placeholder="e.g. SQ-AB23XZ" autocapitalize="characters" autocomplete="off">
+        </label>
+        <label class="field-block" style="margin-top:8px;">
+          <span class="field-label">Subject</span>
+          <select class="select-input" id="addStudentSubject"></select>
+        </label>
+        <label class="field-block" style="margin-top:8px;">
+          <span class="field-label">Your PIN</span>
+          <input type="password" class="text-input" id="addStudentPin" placeholder="Your Digital ID PIN" autocomplete="off">
+        </label>
+        <p class="screen-sub" id="addStudentStatus" style="margin-top:6px;"></p>
+        <button type="button" class="btn btn--primary btn--block" id="btnAddStudent" style="margin-top:6px;">Add Student</button>
+        <button type="button" class="btn btn--outline btn--block" id="btnOpenInstructorDashboard" style="margin-top:8px;">Open Roster &amp; Progress &#8599;</button>
       </div>
 
       <div class="card" id="profileInstructorCard">
@@ -713,6 +743,28 @@
     </div>
   </div>
 
+  <div class="identity-modal" id="instructorConvertModal" hidden>
+    <div class="identity-modal-content">
+      <div class="identity-modal-headrow">
+        <div>
+          <h3 class="identity-modal-title">Convert to Instructor</h3>
+          <p class="screen-sub" id="instructorConvertModalSub"></p>
+        </div>
+        <button type="button" class="btn btn-icon" id="btnInstructorConvertClose" aria-label="Close" title="Close">✕</button>
+      </div>
+      <label class="field-block">
+        <span class="field-label">Display name (shown on your roster)</span>
+        <input type="text" class="text-input" id="instructorConvertName" placeholder="e.g. Ms. Reyes">
+      </label>
+      <label class="field-block">
+        <span class="field-label" id="instructorConvertPinLabel">PIN</span>
+        <input type="password" class="text-input" id="instructorConvertPin" placeholder="At least 6 characters" autocomplete="off">
+      </label>
+      <p class="identity-modal-error" id="instructorConvertError" hidden></p>
+      <button type="button" class="btn btn--primary btn--block" id="btnInstructorConvertSubmit">Convert to Instructor</button>
+    </div>
+  </div>
+
   <div class="identity-modal" id="identityModal" hidden>
     <div class="identity-modal-content">
       <div class="identity-modal-headrow">
@@ -789,6 +841,11 @@
       <p class="identity-modal-error" id="identityModalError" hidden></p>
 
       <button type="button" class="btn btn--primary btn--block" id="btnIdentitySave" style="margin-top:4px;">Save</button>
+      <div class="instructor-convert-block">
+        <p class="field-label">Teaching a class?</p>
+        <p class="screen-sub" id="instructorConvertSub">Convert this account to an Instructor account to add students by their Digital ID and follow their progress.</p>
+        <button type="button" class="btn btn--outline btn--block" id="btnConvertInstructor" style="margin-top:6px;">Convert to Instructor</button>
+      </div>
       </div>
 
       <div id="identityRestoreSection" hidden>
