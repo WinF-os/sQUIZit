@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.43';
+const APP_VERSION = 'QF_SYS_V.1.2.44';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -1145,12 +1145,6 @@ $('topicBankList').addEventListener('click', (e) => {
   const item = e.target.closest('.topic-bank-item');
   if (!item) return;
   const t = DEPED_TOPICS[Number(item.dataset.index)];
-  if (!state.geminiApiKeys.length) {
-    alert('Add your Gemini API key in Profile first -- generating a quiz from a topic uses AI.');
-    switchTab('profile');
-    return;
-  }
-  if (!confirm(`Generate a ${state.config.count}-question quiz on "${t.title}" (Grade ${t.grade} ${t.subject})?`)) return;
   const filipino = t.subject === 'Filipino' || t.subject === 'Araling Panlipunan';
   state.examTitle = `Grade ${t.grade} ${t.subject}: ${t.title}`;
   state.subject = t.subject;
@@ -1158,7 +1152,10 @@ $('topicBankList').addEventListener('click', (e) => {
   $('examTitleInput').value = state.examTitle;
   $('subjectSelect').value = state.subject;
   $('pastedTextArea').value = state.sourceText;
-  runGeneration();
+  // Straight to Configure so question types, difficulty, count and time limit can still be chosen before generating.
+  updateContinueGating();
+  renderConfigureScreen();
+  showCreateStep('configure');
 });
 
 function resetCreateFlow() {
