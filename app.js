@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.42';
+const APP_VERSION = 'QF_SYS_V.1.2.43';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -107,6 +107,7 @@ function saveLibraryExams() {
   try {
     localStorage.setItem('quizforge-library', JSON.stringify(LIBRARY_EXAMS));
   } catch (e) { /* storage unavailable/full -- exams still work in-memory this session */ }
+  try { autoBackupSoon(); } catch (e) { /* not initialised yet during early load */ }
 }
 const LIBRARY_EXAMS = loadLibraryExams();
 
@@ -125,6 +126,7 @@ function saveStudentIdentity(identity) {
   try {
     localStorage.setItem('quizforge-student-identity', JSON.stringify(identity));
   } catch (e) { /* storage unavailable/full -- identity still works in-memory this session */ }
+  try { autoBackupSoon(); } catch (e) { /* not initialised yet during early load */ }
 }
 
 // Creator identity for Share & Track -- there's no login in this app, so a
@@ -1650,12 +1652,10 @@ $('btnIdentitySave').addEventListener('click', () => {
     guardianName: $('identityGuardianName').value.trim(),
     photoDataUrl: identityDraftPhotoDataUrl || null,
   };
-  const firstTimeSetup = !loadStudentIdentity();
   saveStudentIdentity(state.studentIdentity);
   $('identityModal').hidden = true;
   renderStudentIdentityCard();
   resolvePendingIdentityDeepLink();
-  if (firstTimeSetup && !state.digitalId) setTimeout(() => { if (confirm('Get your Digital ID now? Choose a PIN and your ID is assigned automatically.')) openDigitalIdModal('backup'); }, 300);
 });
 
 // A Share & Track or Class Sessions deep link was waiting on the mandatory
@@ -1702,6 +1702,7 @@ $('btnIdentityRestoreSubmit').addEventListener('click', async () => {
     applyBackupPayload(data.payload);
     state.digitalId = digitalId;
     saveDigitalIdLocally(digitalId);
+    saveDigitalPin(pin); // restored with this PIN, so auto-backup can keep updating it
     refreshDigitalIdUi();
     $('identityModal').hidden = true;
     resolvePendingIdentityDeepLink();
@@ -4524,7 +4525,15 @@ function openDigitalIdModal(mode) {
   $('digitalIdModal').hidden = false;
 }
 
-$('btnDigitalIdBackup').addEventListener('click', () => openDigitalIdModal('backup'));
+$('btnDigitalIdBackup').addEventListener('click', async () => {
+  if (state.digitalId && getStoredDigitalPin()) {
+    $('backupStatusText').textContent = 'Backing up…';
+    await runAutoBackup(true);
+    $('backupStatusText').textContent = localStorage.getItem('quizforge-auto-backup-ok') === '1' ? `Backed up to Digital ID ${state.digitalId}.` : "Couldn't back up right now -- check your connection.";
+    return;
+  }
+  openDigitalIdModal('backup');
+});
 $('btnDigitalIdRestore').addEventListener('click', () => openDigitalIdModal('restore'));
 $('btnDigitalIdModalClose').addEventListener('click', () => { $('digitalIdModal').hidden = true; });
 
@@ -4547,6 +4556,7 @@ $('btnDigitalIdModalSubmit').addEventListener('click', async () => {
       });
       state.digitalId = data.digitalId;
       saveDigitalIdLocally(data.digitalId);
+      saveDigitalPin(pin);
       refreshDigitalIdUi();
       $('digitalIdModal').hidden = true;
       $('backupStatusText').textContent = `Backed up to Digital ID ${data.digitalId}.`;
@@ -4562,6 +4572,7 @@ $('btnDigitalIdModalSubmit').addEventListener('click', async () => {
       applyBackupPayload(data.payload);
       state.digitalId = digitalId;
       saveDigitalIdLocally(digitalId);
+      saveDigitalPin(pin);
       refreshDigitalIdUi();
       $('digitalIdModal').hidden = true;
       $('backupStatusText').textContent = `Restored from Digital ID ${digitalId}.`;
@@ -4577,6 +4588,67 @@ $('btnDigitalIdModalSubmit').addEventListener('click', async () => {
 
 refreshDigitalIdUi();
 
+/* ============ Automatic Digital ID + auto backup ============ */
+
+// A Digital ID is created on first launch with a random PIN the app keeps
+// on this device (so it can keep updating the backup silently). The PIN is
+// viewable in Profile -- needed to restore on another phone. If the user
+// picked their own PIN (manual flow) it's stored too, so auto-backup also
+// works for them from then on.
+function getStoredDigitalPin() { try { return localStorage.getItem('quizforge-digital-pin') || ''; } catch (e) { return ''; } }
+function saveDigitalPin(pin) { try { localStorage.setItem('quizforge-digital-pin', pin); } catch (e) { /* ignore */ } }
+
+function generateAutoPin() {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
+}
+
+let autoBackupBusy = false;
+let autoBackupFailures = 0;
+let autoBackupTimer = null;
+
+async function runAutoBackup(force) {
+  if (autoBackupBusy || !navigator.onLine) return;
+  if (!force && autoBackupFailures >= 3) return; // stop hammering after repeated failures this session
+  const storedPin = getStoredDigitalPin();
+  if (state.digitalId && !storedPin) return; // PIN was chosen by the user and isn't stored -- leave to the manual flow
+  autoBackupBusy = true;
+  try {
+    if (!state.digitalId) {
+      const pin = generateAutoPin();
+      const data = await callEdgeFunction('save-digital-id-backup', { pin, payload: buildBackupPayload() });
+      state.digitalId = data.digitalId;
+      saveDigitalIdLocally(data.digitalId);
+      saveDigitalPin(pin);
+    } else {
+      await callEdgeFunction('save-digital-id-backup', { digitalId: state.digitalId, pin: storedPin, payload: buildBackupPayload() });
+    }
+    autoBackupFailures = 0;
+    localStorage.setItem('quizforge-auto-backup-at', String(Date.now()));
+    localStorage.setItem('quizforge-auto-backup-ok', '1');
+    refreshDigitalIdUi();
+  } catch (e) {
+    autoBackupFailures++;
+    localStorage.setItem('quizforge-auto-backup-ok', '0');
+  } finally {
+    autoBackupBusy = false;
+  }
+}
+
+function autoBackupSoon() {
+  clearTimeout(autoBackupTimer);
+  autoBackupTimer = setTimeout(() => runAutoBackup(false), 5000);
+}
+
+window.addEventListener('online', () => autoBackupSoon());
+document.addEventListener('visibilitychange', () => { if (document.hidden) runAutoBackup(false); });
+// First launch (no ID yet) or a backup older than a day: run shortly after start.
+setTimeout(() => {
+  const last = Number(localStorage.getItem('quizforge-auto-backup-at') || 0);
+  if (!state.digitalId || Date.now() - last > 24 * 60 * 60 * 1000) runAutoBackup(false);
+}, 2500);
+
 /* ============ Instructor conversion + Digital ID in Profile ============ */
 
 // Local flag only for UI -- the real source of truth is the `instructors`
@@ -4590,6 +4662,9 @@ state.instructor = loadInstructorInfo();
 function renderProfileDigitalIdAndRole() {
   const id = state.digitalId;
   $('profileDigitalIdValue').textContent = id || 'Not assigned yet';
+  const hasPin = !!(id && getStoredDigitalPin());
+  $('profileDigitalPinRow').hidden = !hasPin;
+  if (hasPin && !$('addStudentPin').value) $('addStudentPin').value = getStoredDigitalPin();
   $('btnProfileGetDigitalId').hidden = !!id;
   $('btnProfileCopyDigitalId').hidden = !id;
   $('profileDigitalIdHint').hidden = !!id;
@@ -4609,14 +4684,25 @@ function renderProfileDigitalIdAndRole() {
   }
 }
 
-$('btnProfileGetDigitalId').addEventListener('click', () => openDigitalIdModal('backup'));
+$('btnProfileGetDigitalId').addEventListener('click', async () => {
+  await runAutoBackup(true);
+  if (!state.digitalId) alert("Couldn't create your Digital ID -- check your internet connection and try again.");
+});
+$('btnProfileShowPin').addEventListener('click', () => {
+  const pin = getStoredDigitalPin();
+  const el = $('profileDigitalPinValue');
+  const shown = el.dataset.shown === '1';
+  el.textContent = shown ? '••••••••' : pin;
+  el.dataset.shown = shown ? '0' : '1';
+  $('btnProfileShowPin').textContent = shown ? 'Show PIN' : 'Hide PIN';
+});
 $('btnProfileCopyDigitalId').addEventListener('click', () => $('btnCopyDigitalId').click());
 $('btnOpenInstructorDashboard').addEventListener('click', () => { window.location.href = 'instructor.html'; });
 
 $('btnConvertInstructor').addEventListener('click', () => {
   const id = state.studentIdentity || {};
   $('instructorConvertName').value = state.instructor?.displayName || [id.givenName, id.surname].filter(Boolean).join(' ');
-  $('instructorConvertPin').value = '';
+  $('instructorConvertPin').value = getStoredDigitalPin();
   $('instructorConvertError').hidden = true;
   $('instructorConvertPinLabel').textContent = state.digitalId ? `PIN for ${state.digitalId}` : 'Choose a PIN (at least 6 characters)';
   $('instructorConvertModalSub').textContent = state.digitalId
@@ -4640,6 +4726,7 @@ $('btnInstructorConvertSubmit').addEventListener('click', async () => {
       const created = await callEdgeFunction('save-digital-id-backup', { pin, payload: buildBackupPayload() });
       state.digitalId = created.digitalId;
       saveDigitalIdLocally(created.digitalId);
+      saveDigitalPin(pin);
       refreshDigitalIdUi();
     }
     await callEdgeFunction('register-instructor', { digitalId: state.digitalId, pin, displayName });
@@ -4672,7 +4759,7 @@ $('btnAddStudent').addEventListener('click', async () => {
     });
     status.textContent = `Added ${data.studentDigitalId} to ${data.subject}. See the full roster under "Open Roster & Progress".`;
     $('addStudentDigitalId').value = '';
-    $('addStudentPin').value = '';
+    $('addStudentPin').value = getStoredDigitalPin();
   } catch (e) {
     status.textContent = e.message || 'Could not add this student.';
   } finally {
