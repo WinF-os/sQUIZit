@@ -1160,3 +1160,11 @@ input:checked + .slider:before {
   #profileDataCard      { grid-column: 2; grid-row: 5; }
   #profileInstructorCard{ grid-column: 2; grid-row: 6; }
 }
+
+/* DepEd suggested-topic bank (Topic Idea mode) */
+.topic-bank-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.topic-bank-chip { padding: 6px 12px; border-radius: var(--radius-pill); font-size: 0.8rem; font-weight: 700; color: var(--color-text-muted); border: 1px solid var(--color-border, rgba(128,128,128,.35)); background: none; }
+.topic-bank-chip.is-active { background: var(--color-primary); color: #fff; border-color: var(--color-primary); }
+.topic-bank-list { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; }
+.topic-bank-item { text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--color-border, rgba(128,128,128,.35)); background: none; color: inherit; font: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+.topic-bank-item small { color: var(--color-text-muted); font-size: 0.74rem; font-weight: 700; }

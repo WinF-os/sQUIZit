@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.38';
+const APP_VERSION = 'QF_SYS_V.1.2.39';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -915,6 +915,8 @@ function setGenerationMode(mode) {
   // toggled, and relabeled since here it's the topic itself, not material
   // to extract from.
   $('sourceContentSection').hidden = mode === 'topic';
+  $('topicBankCard').hidden = mode !== 'topic';
+  if (mode === 'topic') renderTopicBank();
   if (mode === 'topic') {
     $('pasteTextBlock').hidden = false;
   } else if (previousMode === 'topic') {
@@ -940,6 +942,79 @@ function setGenerationMode(mode) {
   }
   updateContinueGating();
 }
+
+const DEPED_TOPICS = [
+  { subject: "Mathematics", grade: 3, title: "Similar and dissimilar fractions", focus: "comparing, adding and subtracting similar and dissimilar fractions" },
+  { subject: "Mathematics", grade: 4, title: "Area and perimeter of plane figures", focus: "finding the area and perimeter of squares, rectangles, triangles and composite figures" },
+  { subject: "Mathematics", grade: 6, title: "Ratio and proportion", focus: "ratio, proportion and solving real-life problems using them" },
+  { subject: "Mathematics", grade: 7, title: "Sets and the real number system", focus: "sets, set operations, Venn diagrams and the classification of real numbers" },
+  { subject: "Mathematics", grade: 8, title: "Linear equations in two variables", focus: "slope, graphs, and solving linear equations in two variables" },
+  { subject: "Mathematics", grade: 9, title: "Quadratic equations", focus: "solving quadratic equations by factoring, completing the square and the quadratic formula" },
+  { subject: "Mathematics", grade: 10, title: "Arithmetic and geometric sequences", focus: "finding terms, common difference/ratio and sums of arithmetic and geometric sequences" },
+  { subject: "Science", grade: 3, title: "Solids, liquids and gases", focus: "properties of solids, liquids and gases and changes of state" },
+  { subject: "Science", grade: 4, title: "Food chains and food webs", focus: "producers, consumers, decomposers, food chains and food webs in an ecosystem" },
+  { subject: "Science", grade: 5, title: "Digestive and circulatory systems", focus: "the parts and functions of the human digestive and circulatory systems" },
+  { subject: "Science", grade: 6, title: "Earth's movements: rotation, revolution and eclipses", focus: "day and night, seasons, phases of the Moon and solar and lunar eclipses" },
+  { subject: "Science", grade: 7, title: "Cell structure and functions", focus: "parts of plant and animal cells and their functions, and levels of biological organization" },
+  { subject: "Science", grade: 8, title: "Newton's laws of motion", focus: "Newton's three laws, force, mass, acceleration and everyday examples" },
+  { subject: "Science", grade: 10, title: "Plate tectonics and earthquakes", focus: "plate boundaries, earthquakes, volcanoes and the Philippines' location along the Ring of Fire" },
+  { subject: "English", grade: 5, title: "Kinds of sentences", focus: "declarative, interrogative, imperative and exclamatory sentences and their punctuation" },
+  { subject: "English", grade: 6, title: "Subject-verb agreement", focus: "correct subject-verb agreement in sentences, including tricky cases" },
+  { subject: "English", grade: 8, title: "Main idea and supporting details", focus: "finding the main idea, supporting details and making inferences from reading passages" },
+  { subject: "English", grade: 10, title: "Figures of speech", focus: "simile, metaphor, personification, hyperbole, irony and other figures of speech" },
+  { subject: "Filipino", grade: 4, title: "Pang-uri at pang-abay", focus: "mga uri ng pang-uri at pang-abay at ang wastong gamit ng mga ito sa pangungusap" },
+  { subject: "Filipino", grade: 7, title: "Alamat, mito at kuwentong-bayan", focus: "mga elemento at halimbawa ng alamat, mito at kuwentong-bayan ng Pilipinas" },
+  { subject: "Filipino", grade: 9, title: "Noli Me Tangere", focus: "mga tauhan, tagpuan, banghay at mahahalagang kaisipan ng Noli Me Tangere ni Jose Rizal" },
+  { subject: "Filipino", grade: 10, title: "El Filibusterismo", focus: "mga tauhan, banghay at mahahalagang kaisipan ng El Filibusterismo ni Jose Rizal" },
+  { subject: "Araling Panlipunan", grade: 5, title: "Kolonyalismong Espanyol sa Pilipinas", focus: "pagdating ng mga Espanyol, ang mga patakaran at epekto ng kolonyalismo, at mga unang pag-aalsa" },
+  { subject: "Araling Panlipunan", grade: 6, title: "Ang Rebolusyong Pilipino ng 1896", focus: "Katipunan, mga bayani, Kasunduan sa Biak-na-Bato at Deklarasyon ng Kalayaan" },
+  { subject: "Araling Panlipunan", grade: 7, title: "Heograpiya ng Asya", focus: "mga rehiyon, anyong lupa at tubig, at klima ng Asya" },
+  { subject: "Araling Panlipunan", grade: 8, title: "Mga sinaunang kabihasnan", focus: "Mesopotamia, Egypt, Indus, Tsina, Greece at Rome at ang kanilang ambag" },
+  { subject: "Araling Panlipunan", grade: 10, title: "Globalisasyon at mga kontemporaryong isyu", focus: "globalisasyon, pagbabago ng klima, migrasyon at iba pang kontemporaryong isyu" },
+  { subject: "MAPEH", grade: 6, title: "Music: rhythm, melody and dynamics", focus: "rhythm, melody, tempo, dynamics and reading simple musical notation" },
+  { subject: "MAPEH", grade: 5, title: "Health: nutrition and balanced diet", focus: "Go, Grow and Glow foods, the Pinggang Pinoy, and healthy eating habits" },
+  { subject: "MAPEH", grade: 7, title: "PE: physical fitness", focus: "health-related and skill-related fitness components and the FITT principle" },
+];
+
+// Topic bank -- tapping a topic fills title/subject/topic text and runs the
+// normal Topic Idea generation straight away (current question-type/
+// difficulty/count settings, same as pressing Generate on Configure).
+let topicBankFilter = 'All';
+
+function renderTopicBank() {
+  const subjects = ['All', ...new Set(DEPED_TOPICS.map((t) => t.subject))];
+  $('topicBankFilters').innerHTML = subjects.map((s) => `<button type="button" class="topic-bank-chip${s === topicBankFilter ? ' is-active' : ''}" data-subject="${esc(s)}">${esc(s)}</button>`).join('');
+  $('topicBankList').innerHTML = DEPED_TOPICS.map((t, i) => ({ t, i }))
+    .filter(({ t }) => topicBankFilter === 'All' || t.subject === topicBankFilter)
+    .map(({ t, i }) => `<button type="button" class="topic-bank-item" data-index="${i}"><span>${esc(t.title)}</span><small>Grade ${t.grade} · ${esc(t.subject)}</small></button>`).join('');
+}
+
+$('topicBankFilters').addEventListener('click', (e) => {
+  const chip = e.target.closest('.topic-bank-chip');
+  if (!chip) return;
+  topicBankFilter = chip.dataset.subject;
+  renderTopicBank();
+});
+
+$('topicBankList').addEventListener('click', (e) => {
+  const item = e.target.closest('.topic-bank-item');
+  if (!item) return;
+  const t = DEPED_TOPICS[Number(item.dataset.index)];
+  if (!state.geminiApiKeys.length) {
+    alert('Add your Gemini API key in Profile first -- generating a quiz from a topic uses AI.');
+    switchTab('profile');
+    return;
+  }
+  if (!confirm(`Generate a ${state.config.count}-question quiz on "${t.title}" (Grade ${t.grade} ${t.subject})?`)) return;
+  const filipino = t.subject === 'Filipino' || t.subject === 'Araling Panlipunan';
+  state.examTitle = `Grade ${t.grade} ${t.subject}: ${t.title}`;
+  state.subject = t.subject;
+  state.sourceText = `Grade ${t.grade} ${t.subject} (DepEd K to 12 / MATATAG curriculum): ${t.title} -- covering ${t.focus}. Write grade-appropriate questions for Filipino Grade ${t.grade} learners.${filipino ? ' Write the questions and choices in Filipino.' : ''}`;
+  $('examTitleInput').value = state.examTitle;
+  $('subjectSelect').value = state.subject;
+  $('pastedTextArea').value = state.sourceText;
+  runGeneration();
+});
 
 function resetCreateFlow() {
   state.examTitle = '';
