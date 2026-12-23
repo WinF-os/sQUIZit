@@ -229,3 +229,13 @@ unzip -p android/app/build/outputs/apk/debug/app-debug.apk assets/public/app.js 
 - Completed exams and drafts persist to `localStorage` and survive reloads — see the Library tab. Not synced across devices/browsers (no account system yet).
 - Besides AI Generate, the Create screen has two AI-free modes: **Manual Build** (hand-author every question) and **Auto-Extract** (local heuristics turn pasted text into fill-in-the-blank questions, no network call). Both skip the Gemini key requirement entirely.
 - Camera capture uses `getUserMedia`, which requires a secure context (HTTPS, or `localhost`) in a browser. It won't work over a plain `http://` LAN IP on a phone — use Upload Document there instead, which still lets you pick "Take Photo" from the native picker. In the packaged Android app this instead depends on the `CAMERA` permission described above.
+
+## Getting your free Gemini API key (written guide)
+
+sQUIZit's AI features use your own free Google Gemini key, stored only on your device. The same steps appear in the app: Profile → "Step-by-step guide", and automatically on first open and every 3 days until a key is saved.
+
+1. Open https://aistudio.google.com/apikey and sign in with any Google account.
+2. Tap **Create API key** (choose "Create API key in new project" if asked).
+3. Tap the copy icon next to the key. Don't share it.
+4. In sQUIZit go to Profile → **Your Gemini API Keys**, tap 📋 to paste, then **Save Key**.
+5. Optional: add keys from more than one Google account — sQUIZit switches to the next key when one hits its free daily limit.

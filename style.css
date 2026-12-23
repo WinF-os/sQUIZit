@@ -1191,3 +1191,11 @@ input:checked + .slider:before {
   .library-group-items:not(.is-thumbs) { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); align-items: start; }
   .library-group-items.is-thumbs { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 }
+
+/* API key guide */
+.key-guide-step-title { font-size: 1.05rem; font-weight: 800; margin: 6px 0 2px; }
+.key-guide-step-text { line-height: 1.5; }
+.key-guide-nav { display: flex; gap: var(--space-3); }
+.key-guide-nav .btn { flex: 1; }
+.key-guide-written summary { cursor: pointer; font-weight: 700; color: var(--color-primary); }
+.key-guide-list { margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; font-size: 0.9rem; }

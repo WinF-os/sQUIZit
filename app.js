@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.40';
+const APP_VERSION = 'QF_SYS_V.1.2.41';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -320,6 +320,68 @@ function onGeminiKeyChanged() {
 function openGoogleUrlWithAccountChooser(targetUrl) {
   const chooserUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(targetUrl)}`;
   window.open(chooserUrl, '_blank', 'noopener');
+}
+
+/* ============ API key guide (auto-shown + on demand) ============ */
+
+const KEY_GUIDE_STEPS = [
+  { title: 'Why you need a key', text: "sQUIZit's AI features (AI Generate, Topic Idea, essay grading) run on Google Gemini using YOUR own free key. The key stays on your device and is never shared. It takes about 2 minutes and costs nothing." },
+  { title: 'Open Google AI Studio', text: 'Open aistudio.google.com/apikey and sign in with any Google account. Tap the button below to open it.', action: 'open' },
+  { title: 'Create the key', text: 'Tap "Create API key". If it asks for a project, choose "Create API key in new project" (or pick an existing one). Wait a few seconds for the key to appear.' },
+  { title: 'Copy the key', text: 'The key is a long line of letters and numbers. Tap the copy icon next to it to copy it. Do not share it with anyone.' },
+  { title: 'Paste it in sQUIZit', text: 'Come back here, go to Profile → "Your Gemini API Keys", tap the clipboard button (📋) to paste, then tap Save Key. Tap the button below to go to Profile now.', action: 'profile' },
+  { title: 'Optional: add a second key', text: 'The free plan has a daily limit. If you add keys from two or more Google accounts, sQUIZit automatically switches to the next key when one runs out.' },
+];
+
+let keyGuideIndex = 0;
+
+function renderKeyGuideWritten() {
+  $('keyGuideWrittenList').innerHTML = KEY_GUIDE_STEPS.map((s) => `<li><strong>${esc(s.title)}.</strong> ${esc(s.text.replace(/ Tap the button below to (open it|go to Profile now)\./, ''))}</li>`).join('');
+}
+
+function renderKeyGuideStep() {
+  const step = KEY_GUIDE_STEPS[keyGuideIndex];
+  const last = keyGuideIndex === KEY_GUIDE_STEPS.length - 1;
+  $('keyGuideStepLabel').textContent = `Step ${keyGuideIndex + 1} of ${KEY_GUIDE_STEPS.length}`;
+  $('keyGuideStepTitle').textContent = step.title;
+  $('keyGuideStepText').textContent = step.text;
+  const action = $('btnKeyGuideAction');
+  action.hidden = !step.action;
+  action.textContent = step.action === 'open' ? 'Open Google AI Studio ↗' : step.action === 'profile' ? 'Go to Profile' : '';
+  action.dataset.action = step.action || '';
+  $('btnKeyGuideBack').disabled = keyGuideIndex === 0;
+  $('btnKeyGuideNext').textContent = last ? 'Done' : 'Next';
+}
+
+function openKeyGuide() {
+  keyGuideIndex = 0;
+  renderKeyGuideStep();
+  $('keyGuideModal').hidden = false;
+  localStorage.setItem('quizforge-keyguide-last', String(Date.now()));
+}
+
+function closeKeyGuide() { $('keyGuideModal').hidden = true; }
+
+$('btnOpenKeyGuide').addEventListener('click', openKeyGuide);
+$('btnKeyGuideClose').addEventListener('click', closeKeyGuide);
+$('btnKeyGuideLater').addEventListener('click', closeKeyGuide);
+$('btnKeyGuideBack').addEventListener('click', () => { if (keyGuideIndex > 0) { keyGuideIndex--; renderKeyGuideStep(); } });
+$('btnKeyGuideNext').addEventListener('click', () => {
+  if (keyGuideIndex >= KEY_GUIDE_STEPS.length - 1) { closeKeyGuide(); return; }
+  keyGuideIndex++;
+  renderKeyGuideStep();
+});
+$('btnKeyGuideAction').addEventListener('click', (e) => {
+  if (e.currentTarget.dataset.action === 'open') openGoogleUrlWithAccountChooser('https://aistudio.google.com/apikey');
+  else if (e.currentTarget.dataset.action === 'profile') { closeKeyGuide(); switchTab('profile'); }
+});
+
+// Auto-show: on the very first open, then again every 3 days -- but only
+// while no Gemini key is saved (once one is, the reminder stops for good).
+function maybeAutoShowKeyGuide() {
+  if (state.geminiApiKeys.length) return;
+  const last = Number(localStorage.getItem('quizforge-keyguide-last') || 0);
+  if (!last || Date.now() - last >= 3 * 24 * 60 * 60 * 1000) setTimeout(openKeyGuide, 900);
 }
 
 $('btnGetGeminiKey').addEventListener('click', () => {
@@ -2988,6 +3050,8 @@ $('btnCreateAnother').addEventListener('click', resetCreateFlow);
 
 initTheme();
 refreshGeminiKeyStatus();
+renderKeyGuideWritten();
+maybeAutoShowKeyGuide();
 renderHome();
 resetCreateFlow();
 document.querySelector('.app-header-version').textContent = APP_VERSION;

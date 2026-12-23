@@ -495,6 +495,11 @@
         <p class="screen-sub" style="margin-top:6px;">Required for AI Generate and essay grading. Stored only in this browser. Add more than one (e.g. from different Google accounts) — sQUIZit automatically switches to the next one if a key's free quota runs out.</p>
 
         <button type="button" class="btn btn--outline btn--block" id="btnGetGeminiKey" style="margin-top:10px;">Get a Free Gemini API Key ↗</button>
+        <button type="button" class="btn btn--outline btn--block" id="btnOpenKeyGuide" style="margin-top:8px;">📖 Step-by-step guide: adding your API key</button>
+        <details class="key-guide-written" style="margin-top:8px;">
+          <summary>Written guide (all steps)</summary>
+          <ol id="keyGuideWrittenList" class="key-guide-list"></ol>
+        </details>
 
         <label class="field-block" style="margin-top:10px;">
           <span class="field-label">Paste New Key</span>
@@ -688,6 +693,26 @@
        pre-filled/closable from Profile > Student Identity for edits. Same
        markup, same save path both times -- see openStudentIdentityModal()
        and the btnIdentitySave handler in app.js. -->
+  <div class="identity-modal" id="keyGuideModal" hidden>
+    <div class="identity-modal-content">
+      <div class="identity-modal-headrow">
+        <div>
+          <h3 class="identity-modal-title">Add your free AI key</h3>
+          <p class="screen-sub" id="keyGuideStepLabel"></p>
+        </div>
+        <button type="button" class="btn btn-icon" id="btnKeyGuideClose" aria-label="Close" title="Close">✕</button>
+      </div>
+      <h4 class="key-guide-step-title" id="keyGuideStepTitle"></h4>
+      <p class="key-guide-step-text" id="keyGuideStepText"></p>
+      <button type="button" class="btn btn--outline btn--block" id="btnKeyGuideAction" hidden></button>
+      <div class="key-guide-nav">
+        <button type="button" class="btn btn--outline" id="btnKeyGuideBack">Back</button>
+        <button type="button" class="btn btn--primary" id="btnKeyGuideNext">Next</button>
+      </div>
+      <button type="button" class="link-btn" id="btnKeyGuideLater" style="align-self:center;">Remind me later</button>
+    </div>
+  </div>
+
   <div class="identity-modal" id="identityModal" hidden>
     <div class="identity-modal-content">
       <div class="identity-modal-headrow">
