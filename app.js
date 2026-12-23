@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.46';
+const APP_VERSION = 'QF_SYS_V.1.2.47';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -1616,6 +1616,8 @@ async function fetchChunkAudio(index) {
   const text = state.readChunks[index];
   const data = await callEdgeFunction('text-to-speech', { text, voice: detectChunkVoice(text) });
   state.readAudioCache[index] = data.audioContent;
+  addAzureUsage(text.length);
+  refreshAzureToggleUi();
   return data.audioContent;
 }
 
@@ -1628,6 +1630,33 @@ function getReadAudioEl() {
   }
   return state.readAudioEl;
 }
+
+// Phone voice is the default (free, offline, unlimited). The Azure voice is
+// an opt-in extra with a per-device daily character cap, so one user can't
+// drain the shared Azure quota.
+const AZURE_DAILY_CHAR_CAP = 6000;
+function azureVoiceEnabled() { return localStorage.getItem('quizforge-read-azure') === '1'; }
+function azureUsageToday() {
+  try {
+    const u = JSON.parse(localStorage.getItem('quizforge-azure-usage') || 'null');
+    return u && u.day === new Date().toDateString() ? u.chars : 0;
+  } catch (e) { return 0; }
+}
+function addAzureUsage(chars) {
+  try { localStorage.setItem('quizforge-azure-usage', JSON.stringify({ day: new Date().toDateString(), chars: azureUsageToday() + chars })); } catch (e) { /* ignore */ }
+}
+function azureWithinCap(text) { return azureUsageToday() + text.length <= AZURE_DAILY_CHAR_CAP; }
+function refreshAzureToggleUi() {
+  $('readAzureToggle').checked = azureVoiceEnabled();
+  const left = Math.max(0, AZURE_DAILY_CHAR_CAP - azureUsageToday());
+  $('readAzureHint').textContent = `Off = your phone's built-in voice (free, works offline). On = a more natural Azure voice, limited to about ${AZURE_DAILY_CHAR_CAP.toLocaleString()} characters a day on this device (${left.toLocaleString()} left today).`;
+}
+$('readAzureToggle').addEventListener('change', (e) => {
+  localStorage.setItem('quizforge-read-azure', e.target.checked ? '1' : '0');
+  state.readUsingDevice = false;
+  refreshAzureToggleUi();
+});
+refreshAzureToggleUi();
 
 // Fallback: when the Azure voice can't be used (bad/expired key, quota,
 // offline, server down) the rest of the session is read with the phone's
@@ -1681,7 +1710,8 @@ async function playReadChunk(index) {
   state.readChunkIndex = index;
   state.readIsPlaying = true;
   $('btnReadPlayPause').textContent = '⏸ Pause';
-  if (state.readUsingDevice && speakChunkOnDevice(index)) return;
+  const chunkText = state.readChunks[index];
+  if ((!azureVoiceEnabled() || state.readUsingDevice || !azureWithinCap(chunkText)) && speakChunkOnDevice(index)) return;
   $('readPlayerStatus').textContent = `Loading part ${index + 1} of ${state.readChunks.length}…`;
   try {
     const audioContent = await fetchChunkAudio(index);
@@ -1690,7 +1720,7 @@ async function playReadChunk(index) {
     audio.src = `data:audio/mp3;base64,${audioContent}`;
     await audio.play();
     $('readPlayerStatus').textContent = `Playing part ${index + 1} of ${state.readChunks.length}…`;
-    if (index + 1 < state.readChunks.length) fetchChunkAudio(index + 1).catch(() => {});
+    if (index + 1 < state.readChunks.length && azureWithinCap(state.readChunks[index + 1])) fetchChunkAudio(index + 1).catch(() => {});
   } catch (err) {
     if (state.readIsPlaying && state.readChunkIndex === index && speakChunkOnDevice(index)) return; // Azure failed -- use the phone's own voice
     state.readIsPlaying = false;

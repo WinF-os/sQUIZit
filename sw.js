@@ -1,5 +1,5 @@
 // Keep in sync with APP_VERSION in app.js
-const CACHE_NAME = 'squizit-QF_SYS_V.1.2.46';
+const CACHE_NAME = 'squizit-QF_SYS_V.1.2.47';
 const CORE_ASSETS = [
   './',
   './index.html',

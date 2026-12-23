@@ -1205,3 +1205,5 @@ input:checked + .slider:before {
 .profile-digital-id-value { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.06em; margin: 2px 0 6px; }
 .profile-digital-id-actions { display: flex; gap: var(--space-3); }
 .instructor-convert-block { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+
+.read-azure-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 700; }
