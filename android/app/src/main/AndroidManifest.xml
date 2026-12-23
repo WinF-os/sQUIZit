@@ -102,4 +102,9 @@
          any app outside the Play Store, this just makes the app eligible
          to ask. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 </manifest>

@@ -6,6 +6,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.webkit.JavascriptInterface;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
@@ -20,6 +22,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,10 +65,28 @@ public class MainActivity extends BridgeActivity {
   // actually ready avoids that race entirely.
   private String pendingSharedQuizJson = null;
 
+  // Native text-to-speech for Read Aloud's phone-voice mode. The WebView's
+  // own window.speechSynthesis is not reliably implemented in Android
+  // System WebView (no voices, speak() silently does nothing), so Read Aloud
+  // goes through the device's real TTS engine instead via AndroidBridge.tts*.
+  private TextToSpeech tts = null;
+  private boolean ttsReady = false;
+
+  private void notifyTts(final String fn, final String id) {
+    runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(
+        "window.onNativeTts && window.onNativeTts(" + JSONObject.quote(fn) + "," + JSONObject.quote(id) + ");", null));
+  }
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     getBridge().getWebView().addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+    tts = new TextToSpeech(this, status -> ttsReady = (status == TextToSpeech.SUCCESS));
+    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+      @Override public void onStart(String utteranceId) {}
+      @Override public void onDone(String utteranceId) { notifyTts("done", utteranceId); }
+      @Override public void onError(String utteranceId) { notifyTts("error", utteranceId); }
+    });
     handleSharedQuizIntent(getIntent(), false);
   }
 
@@ -147,6 +168,25 @@ public class MainActivity extends BridgeActivity {
   }
 
   public class AndroidBridge {
+    @JavascriptInterface
+    public boolean ttsAvailable() { return tts != null && ttsReady; }
+
+    // Returns false if the engine isn't ready/usable so JS can fall back.
+    @JavascriptInterface
+    public boolean ttsSpeak(String text, String lang, String utteranceId) {
+      if (tts == null || !ttsReady) return false;
+      Locale locale = "fil".equals(lang) ? new Locale("fil", "PH") : Locale.US;
+      int result = tts.setLanguage(locale);
+      if ((result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) && "fil".equals(lang)) {
+        result = tts.setLanguage(new Locale("tl", "PH"));
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) tts.setLanguage(Locale.US);
+      }
+      return tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS;
+    }
+
+    @JavascriptInterface
+    public void ttsStop() { if (tts != null) tts.stop(); }
+
     @JavascriptInterface
     public void minimizeApp() {
       runOnUiThread(() -> moveTaskToBack(true));

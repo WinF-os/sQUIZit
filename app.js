@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.47';
+const APP_VERSION = 'QF_SYS_V.1.2.48';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -1661,12 +1661,40 @@ refreshAzureToggleUi();
 // Fallback: when the Azure voice can't be used (bad/expired key, quota,
 // offline, server down) the rest of the session is read with the phone's
 // built-in text-to-speech instead of failing.
+function nativeTtsAvailable() {
+  return typeof window.AndroidBridge !== 'undefined' && typeof window.AndroidBridge.ttsSpeak === 'function';
+}
+
 function deviceSpeechAvailable() {
+  if (nativeTtsAvailable()) return true;
   return typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
 }
 
+// Native (Android) engine reports back here.
+window.onNativeTts = function (kind, id) {
+  if (String(state.readSpeakToken) !== String(id) || !state.readIsPlaying) return;
+  if (kind === 'done') {
+    playReadChunk(state.readChunkIndex + 1);
+  } else {
+    state.readIsPlaying = false;
+    $('btnReadPlayPause').textContent = '▶ Play';
+    $('readPlayerStatus').textContent = "Your phone's voice couldn't read this. Check Settings → Text-to-speech output.";
+  }
+};
+
 function speakChunkOnDevice(index) {
   if (!deviceSpeechAvailable()) return false;
+  if (nativeTtsAvailable()) {
+    const text = state.readChunks[index];
+    const token = (state.readSpeakToken = (state.readSpeakToken || 0) + 1);
+    const lang = detectChunkVoice(text) === READ_TTS_VOICE_FIL ? 'fil' : 'en';
+    let ok = false;
+    try { ok = window.AndroidBridge.ttsSpeak(text, lang, String(token)); } catch (e) { ok = false; }
+    if (!ok) return false;
+    state.readUsingDevice = true;
+    $('readPlayerStatus').textContent = `Playing part ${index + 1} of ${state.readChunks.length} (phone voice)…`;
+    return true;
+  }
   const synth = window.speechSynthesis;
   synth.cancel();
   const text = state.readChunks[index];
@@ -1696,6 +1724,7 @@ function speakChunkOnDevice(index) {
 
 function stopDeviceSpeech() {
   state.readSpeakToken = (state.readSpeakToken || 0) + 1;
+  if (nativeTtsAvailable()) { try { window.AndroidBridge.ttsStop(); } catch (e) { /* ignore */ } return; }
   if (deviceSpeechAvailable()) window.speechSynthesis.cancel();
 }
 
