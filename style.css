@@ -1207,3 +1207,12 @@ input:checked + .slider:before {
 .instructor-convert-block { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--color-border); }
 
 .read-azure-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 700; }
+
+/* per-type counts + question editor */
+.type-count-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--color-border); }
+.type-count-controls { display: flex; align-items: center; gap: 12px; }
+.type-count-value { min-width: 24px; text-align: center; font-weight: 800; }
+#typeCountsList { margin-top: 10px; }
+.qe-content { max-height: 92vh; overflow-y: auto; }
+.qe-card { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--space-3); }
+.qe-card textarea { resize: vertical; font: inherit; }

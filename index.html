@@ -231,10 +231,12 @@
             <span class="count-value" id="countValue">10</span>
             <span class="count-unit">TOTAL</span>
           </div>
-          <div class="count-controls">
+          <div class="count-controls" id="countEvenControls">
             <button type="button" class="count-btn" id="btnCountMinus" aria-label="Decrease">−</button>
             <button type="button" class="count-btn" id="btnCountPlus" aria-label="Increase">+</button>
           </div>
+          <label class="read-azure-row" style="justify-content:center;"><input type="checkbox" id="customCountsToggle"> <span>Set the number of items per question type</span></label>
+          <div id="typeCountsList" hidden></div>
         </div>
 
         <div class="card">
@@ -748,6 +750,21 @@
         <button type="button" class="btn btn--primary" id="btnKeyGuideNext">Next</button>
       </div>
       <button type="button" class="link-btn" id="btnKeyGuideLater" style="align-self:center;">Remind me later</button>
+    </div>
+  </div>
+
+  <div class="identity-modal" id="questionEditorModal" hidden>
+    <div class="identity-modal-content qe-content">
+      <div class="identity-modal-headrow">
+        <div>
+          <h3 class="identity-modal-title">Edit Questions</h3>
+          <p class="screen-sub" id="qEditorTitle"></p>
+        </div>
+        <button type="button" class="btn btn-icon" id="btnQEditorClose" aria-label="Close" title="Close">✕</button>
+      </div>
+      <div id="qEditorList"></div>
+      <p class="identity-modal-error" id="qEditorError" hidden></p>
+      <button type="button" class="btn btn--primary btn--block" id="btnQEditorSave">Save Changes</button>
     </div>
   </div>
 

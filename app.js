@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.48';
+const APP_VERSION = 'QF_SYS_V.1.2.49';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -624,6 +624,7 @@ function renderLibrary() {
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
           </button>
           ${showRetake ? `<button type="button" class="link-btn js-retake-exam">Retake</button>` : ''}
+          <button type="button" class="link-btn js-edit-text">Edit Text</button>
           <button type="button" class="link-btn js-edit-exam">Edit</button>
           <button type="button" class="link-btn js-share-exam">Share File</button>
           <button type="button" class="link-btn js-share-link-exam">Share Link</button>
@@ -661,6 +662,7 @@ function renderLibrary() {
       else continueQuizFromLibrary(exam);
     });
     card.querySelector('.js-retake-exam')?.addEventListener('click', () => retakeQuizFromLibrary(exam));
+    card.querySelector('.js-edit-text')?.addEventListener('click', () => openQuestionEditor(exam));
     card.querySelector('.js-edit-exam')?.addEventListener('click', () => editQuizFromLibrary(exam));
     card.querySelector('.js-share-exam')?.addEventListener('click', () => shareQuizAsHtml(exam));
     card.querySelector('.js-share-link-exam')?.addEventListener('click', async (e) => {
@@ -695,6 +697,148 @@ function renderLibrary() {
     btn.addEventListener('click', () => switchTab('create'));
   });
 }
+
+/* ============ Edit generated quiz text (words, choices, answers) ============ */
+
+let qEditorItem = null;
+let qEditorQuestions = [];
+
+function qeInput(cls, value, placeholder) {
+  return `<input type="text" class="text-input ${cls}" value="${esc(value ?? '')}" placeholder="${esc(placeholder || '')}">`;
+}
+
+function renderQuestionEditor() {
+  $('qEditorList').innerHTML = qEditorQuestions.map((q, i) => {
+    let body = `<label class="field-label">Question</label><textarea class="text-input qe-prompt" rows="2">${esc(q.prompt || '')}</textarea>`;
+    if (q.type === 'multipleChoice') {
+      const choices = q.choices || [];
+      body += `<span class="field-label">Choices (select the correct one)</span>` + choices.map((c, ci) => `
+        <div class="manual-choice-row">
+          <input type="radio" name="qeCorrect${i}" class="qe-correct" value="${ci}" ${c === q.correctAnswer ? 'checked' : ''}>
+          ${qeInput('qe-choice', c, `Choice ${ci + 1}`)}
+          <button type="button" class="btn btn-icon js-qe-del-choice" data-q="${i}" data-c="${ci}" aria-label="Remove choice">✕</button>
+        </div>`).join('') + `<button type="button" class="link-btn js-qe-add-choice" data-q="${i}">+ Add choice</button>`;
+    } else if (q.type === 'trueFalse') {
+      body += `<label class="field-label">Correct answer</label><select class="select-input qe-tf"><option${q.correctAnswer === 'True' ? ' selected' : ''}>True</option><option${q.correctAnswer === 'False' ? ' selected' : ''}>False</option></select>`;
+    } else if (q.type === 'identification' || q.type === 'calculation') {
+      body += `<label class="field-label">Correct answer</label>${qeInput('qe-answer', q.correctAnswer, 'Correct answer')}`;
+      if (q.type === 'identification') body += `<label class="field-label">Other accepted answers (comma-separated)</label>${qeInput('qe-accepted', (q.acceptableAnswers || []).filter((a) => a !== q.correctAnswer).join(', '), 'e.g. synonym, alternate spelling')}`;
+      else body += `<label class="field-label">Worked solution</label><textarea class="text-input qe-expected" rows="2">${esc(q.expectedAnswer || '')}</textarea>`;
+    } else if (q.type === 'matching') {
+      body += `<span class="field-label">Pairs (left matches right)</span>` + (q.pairs || []).map((p, pi) => `
+        <div class="manual-choice-row">${qeInput('qe-left', p.left, 'Left')}${qeInput('qe-right', p.right, 'Right')}
+          <button type="button" class="btn btn-icon js-qe-del-pair" data-q="${i}" data-p="${pi}" aria-label="Remove pair">✕</button></div>`).join('') + `<button type="button" class="link-btn js-qe-add-pair" data-q="${i}">+ Add pair</button>`;
+    } else if (q.type === 'essay') {
+      body += `<label class="field-label">Model answer</label><textarea class="text-input qe-expected" rows="3">${esc(q.expectedAnswer || '')}</textarea><label class="field-label">Grading rubric</label><textarea class="text-input qe-rubric" rows="2">${esc(q.rubric || '')}</textarea>`;
+    }
+    body += `<label class="field-label">Explanation</label><textarea class="text-input qe-explanation" rows="2">${esc(q.explanation || '')}</textarea>`;
+    return `<div class="card qe-card" data-index="${i}">
+      <div class="section-heading-row"><p class="section-heading">${i + 1}. ${esc(TYPE_LABELS[q.type] || q.type)}</p>
+        <button type="button" class="link-btn js-qe-delete" data-q="${i}">Delete question</button></div>${body}</div>`;
+  }).join('') || '<p class="empty-note">No questions left.</p>';
+}
+
+// Pull what's currently typed in the editor back into qEditorQuestions so
+// add/remove-choice re-renders don't lose edits in the other fields.
+function syncQuestionEditorFromDom() {
+  $('qEditorList').querySelectorAll('.qe-card').forEach((card) => {
+    const q = qEditorQuestions[Number(card.dataset.index)];
+    if (!q) return;
+    q.prompt = card.querySelector('.qe-prompt').value;
+    q.explanation = card.querySelector('.qe-explanation').value;
+    if (q.type === 'multipleChoice') {
+      const inputs = [...card.querySelectorAll('.qe-choice')];
+      const radios = [...card.querySelectorAll('.qe-correct')];
+      const checked = radios.findIndex((r) => r.checked);
+      q.choices = inputs.map((inp) => inp.value);
+      q.correctAnswer = checked >= 0 ? q.choices[checked] : '';
+    } else if (q.type === 'trueFalse') {
+      q.correctAnswer = card.querySelector('.qe-tf').value;
+      q.choices = ['True', 'False'];
+    } else if (q.type === 'identification' || q.type === 'calculation') {
+      q.correctAnswer = card.querySelector('.qe-answer').value;
+      if (q.type === 'identification') {
+        const others = card.querySelector('.qe-accepted').value.split(',').map((x) => x.trim()).filter(Boolean);
+        q.acceptableAnswers = [q.correctAnswer, ...others.filter((x) => x !== q.correctAnswer)].filter(Boolean);
+      } else {
+        q.expectedAnswer = card.querySelector('.qe-expected').value;
+      }
+    } else if (q.type === 'matching') {
+      const lefts = [...card.querySelectorAll('.qe-left')];
+      const rights = [...card.querySelectorAll('.qe-right')];
+      q.pairs = lefts.map((l, pi) => ({ left: l.value, right: rights[pi].value }));
+    } else if (q.type === 'essay') {
+      q.expectedAnswer = card.querySelector('.qe-expected').value;
+      q.rubric = card.querySelector('.qe-rubric').value;
+    }
+  });
+}
+
+function openQuestionEditor(item) {
+  if (!item || !item.quizData) return;
+  qEditorItem = item;
+  qEditorQuestions = JSON.parse(JSON.stringify(item.quizData.questions || [])).map((q) => { delete q._matchingOptions; return q; });
+  $('qEditorTitle').textContent = item.examTitle || item.title || 'Edit Questions';
+  $('qEditorError').hidden = true;
+  renderQuestionEditor();
+  $('questionEditorModal').hidden = false;
+}
+
+$('btnQEditorClose').addEventListener('click', () => { $('questionEditorModal').hidden = true; });
+
+$('qEditorList').addEventListener('click', (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  syncQuestionEditorFromDom();
+  const q = qEditorQuestions[Number(t.dataset.q)];
+  if (t.classList.contains('js-qe-delete')) {
+    if (!confirm('Delete this question?')) return;
+    qEditorQuestions.splice(Number(t.dataset.q), 1);
+  } else if (t.classList.contains('js-qe-add-choice')) {
+    q.choices = [...(q.choices || []), ''];
+  } else if (t.classList.contains('js-qe-del-choice')) {
+    if ((q.choices || []).length <= 2) { alert('A multiple-choice question needs at least 2 choices.'); return; }
+    const removed = q.choices.splice(Number(t.dataset.c), 1)[0];
+    if (q.correctAnswer === removed) q.correctAnswer = '';
+  } else if (t.classList.contains('js-qe-add-pair')) {
+    q.pairs = [...(q.pairs || []), { left: '', right: '' }];
+  } else if (t.classList.contains('js-qe-del-pair')) {
+    if ((q.pairs || []).length <= 2) { alert('A matching question needs at least 2 pairs.'); return; }
+    q.pairs.splice(Number(t.dataset.p), 1);
+  } else return;
+  renderQuestionEditor();
+});
+
+$('btnQEditorSave').addEventListener('click', () => {
+  syncQuestionEditorFromDom();
+  const err = $('qEditorError');
+  const fail = (msg) => { err.textContent = msg; err.hidden = false; };
+  if (!qEditorQuestions.length) return fail('An exam needs at least one question.');
+  for (let i = 0; i < qEditorQuestions.length; i++) {
+    const q = qEditorQuestions[i];
+    const n = i + 1;
+    if (!String(q.prompt || '').trim()) return fail(`Question ${n} has no text.`);
+    if (q.type === 'multipleChoice') {
+      const choices = (q.choices || []).map((c) => c.trim());
+      if (choices.some((c) => !c)) return fail(`Question ${n} has an empty choice -- fill it in or remove it.`);
+      if (new Set(choices.map((c) => c.toLowerCase())).size !== choices.length) return fail(`Question ${n} has two identical choices.`);
+      if (!q.correctAnswer || !choices.includes(q.correctAnswer.trim())) return fail(`Question ${n}: select which choice is correct.`);
+      q.choices = choices; q.correctAnswer = q.correctAnswer.trim();
+    } else if (q.type === 'identification' || q.type === 'calculation') {
+      if (!String(q.correctAnswer || '').trim()) return fail(`Question ${n} needs a correct answer.`);
+      if (q.type === 'calculation' && Number.isNaN(parseFloat(String(q.correctAnswer).replace(/,/g, '')))) return fail(`Question ${n}: a calculation answer must be a number.`);
+    } else if (q.type === 'matching') {
+      if ((q.pairs || []).some((p) => !p.left.trim() || !p.right.trim())) return fail(`Question ${n} has an empty matching pair.`);
+    }
+  }
+  qEditorItem.quizData = { ...qEditorItem.quizData, questions: qEditorQuestions };
+  qEditorItem.questionCount = qEditorQuestions.length;
+  qEditorItem.badge = String(qEditorQuestions.length);
+  qEditorItem.excerpt = qEditorQuestions[0].prompt;
+  saveLibraryExams();
+  $('questionEditorModal').hidden = true;
+  renderLibrary();
+});
 
 /* ============ Monitoring ============ */
 
@@ -1318,7 +1462,7 @@ function resetCreateFlow() {
   state.sourceImages = [];
   state.sourceText = '';
   state.manualQuestions = [];
-  state.config = { types: { multipleChoice: true, trueFalse: false, identification: false, calculation: false, essay: false }, difficulty: 'medium', count: 10, timeLimitMinutes: 0 };
+  state.config = { types: { multipleChoice: true, trueFalse: false, identification: false, calculation: false, essay: false }, difficulty: 'medium', count: 10, timeLimitMinutes: 0, customCounts: false, typeCounts: {} };
   state.quiz = null;
   state.answers = {};
   state.scratchpads = {};
@@ -2040,6 +2184,26 @@ async function checkAddedImagesLegibility(images) {
 
 /* ============ Create: configure step ============ */
 
+// Per-type item counts. Even mode splits the total across the selected types
+// (remainder to the first ones); custom mode uses the user's own number for
+// each type and the total is simply their sum.
+function computeTypeCounts() {
+  const keys = typesToList(state.config.types);
+  const out = {};
+  if (!keys.length) return out;
+  if (state.config.customCounts) {
+    keys.forEach((k) => { const n = Number(state.config.typeCounts[k]) || 0; if (n > 0) out[k] = n; });
+    return out;
+  }
+  const base = Math.floor(state.config.count / keys.length);
+  const rem = state.config.count % keys.length;
+  keys.forEach((k, i) => { out[k] = base + (i < rem ? 1 : 0); });
+  return out;
+}
+function totalQuestionCount() {
+  return Object.values(computeTypeCounts()).reduce((a, b) => a + b, 0);
+}
+
 function renderConfigureScreen() {
   $('typeCard').hidden = state.generationMode === 'auto';
   $('difficultyCard').hidden = state.generationMode === 'auto';
@@ -2077,9 +2241,39 @@ function renderConfigureScreen() {
     </div>
   `).join('');
 
-  $('countValue').textContent = state.config.count;
+  const custom = !!state.config.customCounts;
+  $('customCountsToggle').checked = custom;
+  $('countEvenControls').hidden = custom;
+  $('typeCountsList').hidden = !custom;
+  $('countValue').textContent = custom ? totalQuestionCount() : state.config.count;
+  if (custom) {
+    const keys = typesToList(state.config.types);
+    keys.forEach((k) => { if (state.config.typeCounts[k] === undefined) state.config.typeCounts[k] = 2; });
+    $('typeCountsList').innerHTML = keys.length ? keys.map((k) => `
+      <div class="type-count-row">
+        <span class="type-count-label">${esc(TYPE_LABELS[k])}</span>
+        <span class="type-count-controls">
+          <button type="button" class="count-btn js-tc-minus" data-key="${k}" aria-label="Fewer ${esc(TYPE_LABELS[k])}">−</button>
+          <span class="type-count-value">${state.config.typeCounts[k]}</span>
+          <button type="button" class="count-btn js-tc-plus" data-key="${k}" aria-label="More ${esc(TYPE_LABELS[k])}">+</button>
+        </span>
+      </div>`).join('') : '<p class="screen-sub">Pick at least one question type above.</p>';
+    $('typeCountsList').querySelectorAll('.js-tc-minus').forEach((b) => b.addEventListener('click', () => {
+      state.config.typeCounts[b.dataset.key] = Math.max(0, (state.config.typeCounts[b.dataset.key] || 0) - 1);
+      renderConfigureScreen();
+    }));
+    $('typeCountsList').querySelectorAll('.js-tc-plus').forEach((b) => b.addEventListener('click', () => {
+      state.config.typeCounts[b.dataset.key] = Math.min(50, (state.config.typeCounts[b.dataset.key] || 0) + 1);
+      renderConfigureScreen();
+    }));
+  }
   updateGenerateGating();
 }
+
+$('customCountsToggle').addEventListener('change', (e) => {
+  state.config.customCounts = e.target.checked;
+  renderConfigureScreen();
+});
 
 $('difficultySlider').addEventListener('input', (e) => {
   state.config.difficulty = DIFFICULTIES[Number(e.target.value)].key;
@@ -2107,7 +2301,8 @@ function updateGenerateGating() {
   const selectedCount = Object.values(state.config.types).filter(Boolean).length;
   const hasSource = state.sourceImages.length > 0 || state.sourceText.trim().length > 0;
   const missingKey = !state.geminiApiKeys.length;
-  const canGenerate = selectedCount > 0 && hasSource && !missingKey;
+  const hasCounts = !state.config.customCounts || totalQuestionCount() > 0;
+  const canGenerate = selectedCount > 0 && hasSource && !missingKey && hasCounts;
   $('btnGenerateExam').disabled = !canGenerate;
   if (canGenerate) {
     note.hidden = true;
@@ -2115,7 +2310,7 @@ function updateGenerateGating() {
     note.hidden = false;
     note.textContent = missingKey
       ? 'Add your Gemini API key in Profile to use AI Generate.'
-      : selectedCount === 0 ? 'Pick at least one question type.' : 'Add source material on the previous screen first.';
+      : selectedCount === 0 ? 'Pick at least one question type.' : !hasCounts ? 'Set at least one question for one of the types.' : 'Add source material on the previous screen first.';
   }
 }
 
@@ -2174,17 +2369,22 @@ async function runGeneration() {
     $('generatingMessage').textContent = GENERATING_MESSAGES[messageIndex];
   }, 1600);
 
+  const typeCounts = computeTypeCounts();
+  const totalCount = totalQuestionCount();
   try {
     const data = await callWithKeyRotation('generate-quiz', {
       examTitle: state.examTitle,
       subject: state.subject,
       images: state.sourceImages.map((img) => ({ dataUrl: img.dataUrl, mimeType: parseDataUrlMime(img.dataUrl, img.mimeType) })),
-      text: state.sourceText,
+      // The format line is also appended to the text so it's honoured even by a
+      // generate-quiz deployment that predates typeCounts support.
+      text: `${state.sourceText}\n\nExam format requirement: ${Object.entries(typeCounts).map(([k, n]) => `exactly ${n} ${TYPE_LABELS[k]} question${n === 1 ? '' : 's'}`).join(', ')} (${totalCount} questions in total).`,
       topicMode: state.generationMode === 'topic',
-      questionTypes: typesToList(state.config.types),
+      questionTypes: Object.keys(typeCounts),
+      typeCounts,
       difficulty: state.config.difficulty,
-      count: state.config.count,
-      backupCount: Math.ceil(state.config.count / 2), // spare questions swapped in on retakes, see refreshQuizForRetake()
+      count: totalCount,
+      backupCount: Math.ceil(totalCount / 2), // spare questions swapped in on retakes, see refreshQuizForRetake()
     });
 
     if (!data?.questions?.length) {

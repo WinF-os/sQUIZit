@@ -33,6 +33,7 @@ Deno.serve(async (req) => {
       difficulty = 'medium',
       count = 10,
       backupCount = 0,
+      typeCounts = {},
       geminiApiKey = '',
     } = body
 
@@ -53,6 +54,12 @@ Deno.serve(async (req) => {
     // Extra "backup" questions (same type mix, different content) so a retake can swap some in.
     const extra = Math.max(0, Math.min(Number(backupCount) || 0, 30))
     const total = count + extra
+    // Exact per-type counts when the client sends them (otherwise: roughly even).
+    const counts: Record<string, number> = (typeCounts && typeof typeCounts === 'object') ? typeCounts : {}
+    const hasCounts = validTypes.some((t: string) => Number(counts[t]) > 0)
+    const distribution = hasCounts
+      ? `Use EXACTLY this number of questions per type for the main exam: ${validTypes.map((t: string) => `${t}: ${Number(counts[t]) || 0}`).join(', ')}.${extra > 0 ? ` Keep the ${extra} backup questions in roughly the same proportions.` : ''}`
+      : `Distribute the ${total} questions roughly evenly across them:`
     const typeInstructions = validTypes.map((t: string) => `- ${TYPE_GUIDE[t]}`).join('\n')
 
     const promptText = topicMode
@@ -62,7 +69,7 @@ Deno.serve(async (req) => {
           examTitle ? `Exam title: ${examTitle}` : null,
           subject ? `Subject: ${subject}` : null,
           `Difficulty: ${difficulty}.`,
-          `Only use these question types, distributing the ${total} questions roughly evenly across them:`,
+          `Only use these question types. ${distribution}`,
           typeInstructions,
           (extra > 0 ? `Order matters: the first ${count} questions are the main exam and the last ${extra} are backups used for retakes. Keep the same mix of types in both groups, and make every backup question cover different content/facts than the main ones (never a rewording of a main question). ` : '') + 'Every question object must include a short "explanation" of the correct answer. Return only the structured data — no commentary.',
         ].filter(Boolean).join('\n\n')
@@ -71,7 +78,7 @@ Deno.serve(async (req) => {
           examTitle ? `Exam title: ${examTitle}` : null,
           subject ? `Subject: ${subject}` : null,
           `Difficulty: ${difficulty}.`,
-          `Only use these question types, distributing the ${total} questions roughly evenly across them:`,
+          `Only use these question types. ${distribution}`,
           typeInstructions,
           text.trim() ? `Additional source text:\n"""\n${text.trim()}\n"""` : null,
           (extra > 0 ? `Order matters: the first ${count} questions are the main exam and the last ${extra} are backups used for retakes. Keep the same mix of types in both groups, and make every backup question cover different content/facts than the main ones (never a rewording of a main question). ` : '') + 'Base every question strictly on the provided source material (images and/or text). Every question object must include a short "explanation" of the correct answer. Return only the structured data — no commentary.',
