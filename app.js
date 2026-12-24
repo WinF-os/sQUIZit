@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.49';
+const APP_VERSION = 'QF_SYS_V.1.2.50';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -2184,9 +2184,43 @@ async function checkAddedImagesLegibility(images) {
 
 /* ============ Create: configure step ============ */
 
-// Per-type item counts. Even mode splits the total across the selected types
-// (remainder to the first ones); custom mode uses the user's own number for
-// each type and the total is simply their sum.
+// Per-type item counts. The total (state.config.count) is always fixed. Even
+// mode splits it across the selected types (remainder to the first ones);
+// custom mode lets the user decide how many of the total go to each type.
+function evenSplit(keys, total) {
+  const out = {};
+  if (!keys.length) return out;
+  const base = Math.floor(total / keys.length);
+  const rem = total % keys.length;
+  keys.forEach((k, i) => { out[k] = base + (i < rem ? 1 : 0); });
+  return out;
+}
+function customSum() {
+  return typesToList(state.config.types).reduce((a, k) => a + (Number(state.config.typeCounts[k]) || 0), 0);
+}
+// Keep custom per-type numbers valid against the fixed total: never above it
+// (trim from the biggest), unselected types dropped, new types start at 0.
+function normalizeTypeCounts() {
+  const keys = typesToList(state.config.types);
+  keys.forEach((k) => { if (state.config.typeCounts[k] === undefined) state.config.typeCounts[k] = 0; });
+  let over = customSum() - state.config.count;
+  while (over > 0) {
+    let best = null;
+    keys.forEach((k) => { if ((state.config.typeCounts[k] || 0) > 0 && (best === null || state.config.typeCounts[k] >= state.config.typeCounts[best])) best = k; });
+    if (best === null) break;
+    state.config.typeCounts[best] -= 1; over -= 1;
+  }
+}
+function setTotalCount(n) {
+  const next = Math.max(5, Math.min(50, n));
+  const delta = next - state.config.count;
+  state.config.count = next;
+  if (state.config.customCounts && delta > 0) {
+    const keys = typesToList(state.config.types);
+    if (keys.length) state.config.typeCounts[keys[0]] = (Number(state.config.typeCounts[keys[0]]) || 0) + delta;
+  }
+  renderConfigureScreen();
+}
 function computeTypeCounts() {
   const keys = typesToList(state.config.types);
   const out = {};
@@ -2195,10 +2229,7 @@ function computeTypeCounts() {
     keys.forEach((k) => { const n = Number(state.config.typeCounts[k]) || 0; if (n > 0) out[k] = n; });
     return out;
   }
-  const base = Math.floor(state.config.count / keys.length);
-  const rem = state.config.count % keys.length;
-  keys.forEach((k, i) => { out[k] = base + (i < rem ? 1 : 0); });
-  return out;
+  return evenSplit(keys, state.config.count);
 }
 function totalQuestionCount() {
   return Object.values(computeTypeCounts()).reduce((a, b) => a + b, 0);
@@ -2243,27 +2274,29 @@ function renderConfigureScreen() {
 
   const custom = !!state.config.customCounts;
   $('customCountsToggle').checked = custom;
-  $('countEvenControls').hidden = custom;
+  $('countEvenControls').hidden = false;
   $('typeCountsList').hidden = !custom;
-  $('countValue').textContent = custom ? totalQuestionCount() : state.config.count;
+  $('countValue').textContent = state.config.count;
   if (custom) {
     const keys = typesToList(state.config.types);
-    keys.forEach((k) => { if (state.config.typeCounts[k] === undefined) state.config.typeCounts[k] = 2; });
-    $('typeCountsList').innerHTML = keys.length ? keys.map((k) => `
+    normalizeTypeCounts();
+    const left = state.config.count - customSum();
+    $('typeCountsList').innerHTML = (keys.length ? keys.map((k) => `
       <div class="type-count-row">
         <span class="type-count-label">${esc(TYPE_LABELS[k])}</span>
         <span class="type-count-controls">
-          <button type="button" class="count-btn js-tc-minus" data-key="${k}" aria-label="Fewer ${esc(TYPE_LABELS[k])}">−</button>
+          <button type="button" class="count-btn js-tc-minus" data-key="${k}" aria-label="Fewer ${esc(TYPE_LABELS[k])}"${state.config.typeCounts[k] > 0 ? '' : ' disabled'}>−</button>
           <span class="type-count-value">${state.config.typeCounts[k]}</span>
-          <button type="button" class="count-btn js-tc-plus" data-key="${k}" aria-label="More ${esc(TYPE_LABELS[k])}">+</button>
+          <button type="button" class="count-btn js-tc-plus" data-key="${k}" aria-label="More ${esc(TYPE_LABELS[k])}"${left > 0 ? '' : ' disabled'}>+</button>
         </span>
-      </div>`).join('') : '<p class="screen-sub">Pick at least one question type above.</p>';
+      </div>`).join('') + `<p class="screen-sub type-count-left${left === 0 ? ' is-ok' : ''}">${left === 0 ? `✓ All ${state.config.count} items assigned` : `${left} item${left === 1 ? '' : 's'} left to assign (of ${state.config.count})`}</p>` : '<p class="screen-sub">Pick at least one question type above.</p>');
     $('typeCountsList').querySelectorAll('.js-tc-minus').forEach((b) => b.addEventListener('click', () => {
       state.config.typeCounts[b.dataset.key] = Math.max(0, (state.config.typeCounts[b.dataset.key] || 0) - 1);
       renderConfigureScreen();
     }));
     $('typeCountsList').querySelectorAll('.js-tc-plus').forEach((b) => b.addEventListener('click', () => {
-      state.config.typeCounts[b.dataset.key] = Math.min(50, (state.config.typeCounts[b.dataset.key] || 0) + 1);
+      if (customSum() >= state.config.count) return;
+      state.config.typeCounts[b.dataset.key] = (state.config.typeCounts[b.dataset.key] || 0) + 1;
       renderConfigureScreen();
     }));
   }
@@ -2272,6 +2305,7 @@ function renderConfigureScreen() {
 
 $('customCountsToggle').addEventListener('change', (e) => {
   state.config.customCounts = e.target.checked;
+  if (state.config.customCounts) state.config.typeCounts = evenSplit(typesToList(state.config.types), state.config.count);
   renderConfigureScreen();
 });
 
@@ -2281,12 +2315,10 @@ $('difficultySlider').addEventListener('input', (e) => {
 });
 
 $('btnCountMinus').addEventListener('click', () => {
-  state.config.count = Math.max(5, state.config.count - 1);
-  $('countValue').textContent = state.config.count;
+  setTotalCount(state.config.count - 1);
 });
 $('btnCountPlus').addEventListener('click', () => {
-  state.config.count = Math.min(50, state.config.count + 1);
-  $('countValue').textContent = state.config.count;
+  setTotalCount(state.config.count + 1);
 });
 
 function updateGenerateGating() {
@@ -2301,7 +2333,7 @@ function updateGenerateGating() {
   const selectedCount = Object.values(state.config.types).filter(Boolean).length;
   const hasSource = state.sourceImages.length > 0 || state.sourceText.trim().length > 0;
   const missingKey = !state.geminiApiKeys.length;
-  const hasCounts = !state.config.customCounts || totalQuestionCount() > 0;
+  const hasCounts = !state.config.customCounts || (selectedCount > 0 && customSum() === state.config.count);
   const canGenerate = selectedCount > 0 && hasSource && !missingKey && hasCounts;
   $('btnGenerateExam').disabled = !canGenerate;
   if (canGenerate) {
@@ -2310,7 +2342,7 @@ function updateGenerateGating() {
     note.hidden = false;
     note.textContent = missingKey
       ? 'Add your Gemini API key in Profile to use AI Generate.'
-      : selectedCount === 0 ? 'Pick at least one question type.' : !hasCounts ? 'Set at least one question for one of the types.' : 'Add source material on the previous screen first.';
+      : selectedCount === 0 ? 'Pick at least one question type.' : !hasCounts ? `Assign all ${state.config.count} items across the question types (${state.config.count - customSum()} left).` : 'Add source material on the previous screen first.';
   }
 }
 

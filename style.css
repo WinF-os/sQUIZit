@@ -1216,3 +1216,6 @@ input:checked + .slider:before {
 .qe-content { max-height: 92vh; overflow-y: auto; }
 .qe-card { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--space-3); }
 .qe-card textarea { resize: vertical; font: inherit; }
+.type-count-left { margin: 8px 0 0; text-align: center; font-weight: 600; color: var(--color-primary, #F07824); }
+.type-count-left.is-ok { color: #2e9e5b; }
+.count-btn:disabled { opacity: .35; cursor: not-allowed; }
