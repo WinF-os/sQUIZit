@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = 'QF_SYS_V.1.2.50';
+const APP_VERSION = 'QF_SYS_V.1.2.51';
 
 // Diagnostic only: captures the first uncaught error/rejection anywhere in
 // the app so it can be surfaced in the UI (Profile > Backup & Restore) --
@@ -417,18 +417,36 @@ function isKeyRotationError(message) {
   return /RESOURCE_EXHAUSTED|429|exceeded your current quota|PERMISSION_DENIED|403|API_KEY_INVALID|API key not valid/i.test(message || '');
 }
 
+// Google's model being briefly overloaded (503 / UNAVAILABLE / "high demand")
+// is not a key problem: wait a moment and try again instead of failing.
+function isTransientError(message) {
+  return /\b50[234]\b|UNAVAILABLE|overloaded|high demand|try again later|temporarily|Failed to fetch|NetworkError|timed? ?out/i.test(message || '');
+}
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function callWithKeyRotation(name, body) {
   const keys = state.geminiApiKeys;
   if (!keys.length) throw new Error('Add your Gemini API key in Profile first.');
+  const RETRY_DELAYS = [2500, 5000, 9000];
+  let lastTransient = null;
   for (let i = 0; i < keys.length; i++) {
     const idx = (state.activeKeyIndex + i) % keys.length;
-    try {
-      const data = await callEdgeFunction(name, { ...body, geminiApiKey: keys[idx].key });
-      state.activeKeyIndex = idx;
-      return data;
-    } catch (err) {
-      if (!isKeyRotationError(err.message)) throw err;
+    for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
+      try {
+        const data = await callEdgeFunction(name, { ...body, geminiApiKey: keys[idx].key });
+        state.activeKeyIndex = idx;
+        return data;
+      } catch (err) {
+        if (isKeyRotationError(err.message)) break; // try the next key
+        if (!isTransientError(err.message)) throw err;
+        lastTransient = err;
+        if (attempt < RETRY_DELAYS.length) await sleepMs(RETRY_DELAYS[attempt]);
+      }
     }
+  }
+  if (lastTransient) {
+    const busy = new Error('Google\'s AI is overloaded right now (error 503). I retried several times — please wait a minute and tap Generate again.');
+    throw busy;
   }
   const rotationErr = new Error('None of your saved Gemini keys are working right now (quota limits or access issues).');
   rotationErr.allKeysExhausted = true;
